@@ -6,7 +6,7 @@
 //! one does too. The owner stops the widget with `stopped()` as the reason, as it does for memory or CPU.
 
 use std::cell::RefCell;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 
 use twidget_bundle_stamp::{BundleStamp, SandboxResources};
 use twidget_js::{HostReturn, JS_STACK_LIMIT, JsError, JsThread, NovaContext, Platform};
@@ -41,40 +41,58 @@ struct ValidatorState {
     cpu_sink: RefCell<Option<CpuSink>>,
 }
 
-/// One widget's validator.
-pub struct TrustedValidator {
-    thread: JsThread<ValidatorState>,
-    on_diag: Option<DiagSink>,
-    stopped: Arc<Mutex<Option<Vec<u8>>>>,
-    platform: Arc<dyn Platform>,
+/// Where the bundle's diagnostics go: the validator's sink once a validator took the core, the queue `early` before.
+struct DiagRoute {
+    sink: Option<DiagSink>,
+    early: Vec<(Vec<u8>, Vec<u8>)>,
+    /// A validator took the core: with no sink of its own, its diagnostics go nowhere.
+    taken: bool,
 }
 
-impl std::fmt::Debug for TrustedValidator {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("TrustedValidator").field("thread", &self.thread).finish()
+impl DiagRoute {
+    fn diag(route: &Mutex<DiagRoute>, kind: &[u8], detail: &[u8]) {
+        let sink = {
+            let mut r = lock(route);
+            if r.sink.is_none() {
+                if !r.taken {
+                    r.early.push((kind.to_vec(), detail.to_vec()));
+                }
+                return;
+            }
+            r.sink.clone()
+        };
+        if let Some(d) = sink {
+            d(kind, detail);
+        }
     }
 }
 
-fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+/// A validator's thread and context with the bundle evaluated and its API flattened into globals: everything but
+/// `create(theme)`, the one step that is the widget's.
+struct Core {
+    thread: JsThread<ValidatorState>,
+    route: Arc<Mutex<DiagRoute>>,
+    stopped: Arc<Mutex<Option<Vec<u8>>>>,
+    platform: Arc<dyn Platform>,
+    /// Another release's bundles: no bundle in the context, nothing to create, every call answers empty.
+    refused: bool,
 }
 
-impl TrustedValidator {
-    /// The bundle's error when it fails to load, the thread's refusal when it cannot start.
-    pub fn new(
-        theme: &[u8],
-        resources: Arc<SandboxResources>,
-        on_diag: Option<DiagSink>,
-        platform: Arc<dyn Platform>,
-    ) -> Result<TrustedValidator, ValidatorError> {
+impl Core {
+    /// A core whose bundle's diagnostics go to `sink` from the start, or wait for a validator without one.
+    fn new(resources: &SandboxResources, platform: Arc<dyn Platform>, sink: Option<DiagSink>) -> Result<Core, ValidatorError> {
         let thread = JsThread::new("widget.validator", || ValidatorState { js: RefCell::new(None), cpu_sink: RefCell::new(None) })
             .map_err(ValidatorError::Thread)?;
+        let route = Arc::new(Mutex::new(DiagRoute { sink, early: Vec::new(), taken: false }));
         let stopped = Arc::new(Mutex::new(None));
-        let (sink, flag, theme, boot_platform) = (on_diag.clone(), Arc::clone(&stopped), theme.to_vec(), Arc::clone(&platform));
+        let (diag_route, refusal_route, flag, boot_platform) =
+            (Arc::clone(&route), Arc::clone(&route), Arc::clone(&stopped), Arc::clone(&platform));
+        let refusal = BundleStamp::refusal_of(resources);
+        let refused = refusal.is_some();
+        let bundle = resources.validator_bundle.clone();
         let booted = thread.sync(move |s: &ValidatorState| -> Result<(), JsError> {
             // Kept local until the boot is over: a boot that fails frees the context here, on its own thread.
             let mut js = NovaContext::new(256 << 20, JS_STACK_LIMIT, boot_platform)?;
-            let diag = sink.clone();
             js.register_function(
                 "__diag",
                 Box::new(move |args| {
@@ -87,46 +105,145 @@ impl TrustedValidator {
                             *stopped = Some(detail.clone());
                         }
                     }
-                    if let Some(d) = &diag {
-                        d(kind, detail);
-                    }
+                    DiagRoute::diag(&diag_route, kind, detail);
                     Ok(HostReturn::Undefined)
                 }),
             )?;
             // Bundles of another release are refused before anything runs: no bundle, every call answers empty
             // (`validator-error`).
-            if let Some(refusal) = BundleStamp::refusal_of(&resources) {
-                if let Some(d) = &sink {
-                    d(b"bundle-mismatch", &refusal);
-                }
+            if let Some(refusal) = refusal {
+                DiagRoute::diag(&refusal_route, b"bundle-mismatch", &refusal);
                 *s.js.borrow_mut() = Some(js);
                 return Ok(());
             }
-            js.evaluate_bundle(&resources.validator_bundle, "validator-bundle.js")?;
+            js.evaluate_bundle(&bundle, "validator-bundle.js")?;
             // Flatten the API into globals so `call` can reach it.
             js.evaluate(GLUE, false)?;
-            js.call("__v_create", &[&theme])?;
             *s.js.borrow_mut() = Some(js);
             Ok(())
         });
-        let validator = TrustedValidator { thread, on_diag, stopped, platform };
+        let core = Core { thread, route, stopped, platform, refused };
         match booted {
-            Some(Ok(())) => Ok(validator),
+            Some(Ok(())) => Ok(core),
             Some(Err(e)) => Err(ValidatorError::Js(e)),
             None => Err(ValidatorError::Thread("JSThread widget.validator: stopped".into())),
         }
     }
+}
+
+impl Drop for Core {
+    fn drop(&mut self) {
+        self.thread.sync(|s: &ValidatorState| *s.js.borrow_mut() = None);
+        self.thread.join();
+    }
+}
+
+/// The core made ahead ([`TrustedValidator::prepare`]) and the resources it is of; one at a time.
+static PREPARED: Mutex<Option<(Weak<SandboxResources>, Core)>> = Mutex::new(None);
+
+/// One widget's validator.
+pub struct TrustedValidator {
+    core: Core,
+    on_diag: Option<DiagSink>,
+}
+
+impl std::fmt::Debug for TrustedValidator {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TrustedValidator").field("thread", &self.core.thread).finish()
+    }
+}
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+impl TrustedValidator {
+    /// Makes the widget-independent part of a validator now: its thread and its context with the bundle evaluated
+    /// (most of a validator's start). The next validator of the same resources takes it over and only runs
+    /// `create(theme)`. One is kept at a time; a client that keeps a process ready for the next widget calls this
+    /// while the process waits. A part that cannot be made is not kept: that validator makes its own and fails or
+    /// reports as before.
+    pub fn prepare(resources: Arc<SandboxResources>, platform: Arc<dyn Platform>) {
+        if lock(&PREPARED).as_ref().is_some_and(|(of, _)| of.upgrade().is_some_and(|r| Arc::ptr_eq(&r, &resources))) {
+            return;
+        }
+        let Ok(core) = Core::new(&resources, platform, None) else { return };
+        let old = lock(&PREPARED).replace((Arc::downgrade(&resources), core));
+        // The core it replaces goes outside the lock (its thread is joined).
+        drop(old);
+    }
+
+    /// Drops the part made ahead, if any.
+    pub fn discard_prepared() {
+        let old = lock(&PREPARED).take();
+        drop(old);
+    }
+
+    /// The bundle's error when it fails to load, the thread's refusal when it cannot start.
+    pub fn new(
+        theme: &[u8],
+        resources: Arc<SandboxResources>,
+        on_diag: Option<DiagSink>,
+        platform: Arc<dyn Platform>,
+    ) -> Result<TrustedValidator, ValidatorError> {
+        let on_diag_for_core = on_diag.clone();
+        let prepared = {
+            let mut slot = lock(&PREPARED);
+            if slot.as_ref().is_some_and(|(of, _)| of.upgrade().is_some_and(|r| Arc::ptr_eq(&r, &resources))) {
+                slot.take().map(|(_, core)| core)
+            } else {
+                None
+            }
+        };
+        let core = match prepared {
+            Some(core) => core,
+            // Made now, its diagnostics reach the sink as they come (a `bundle-mismatch` also when a later part fails).
+            None => Core::new(&resources, platform, on_diag.clone())?,
+        };
+        let (route, refused, theme) = (Arc::clone(&core.route), core.refused, theme.to_vec());
+        // On the validator's thread: the diagnostics from before this validator took the core first, in their order,
+        // then `create(theme)` unless the bundle was refused.
+        let created = core.thread.sync(move |s: &ValidatorState| -> Result<(), JsError> {
+            let (sink, early) = {
+                let mut r = lock(&route);
+                if r.sink.is_none() {
+                    r.sink = on_diag_for_core;
+                }
+                r.taken = true;
+                (r.sink.clone(), std::mem::take(&mut r.early))
+            };
+            if let Some(d) = &sink {
+                for (kind, detail) in &early {
+                    d(kind, detail);
+                }
+            }
+            if refused {
+                return Ok(());
+            }
+            match s.js.borrow_mut().as_mut() {
+                Some(js) => js.call("__v_create", &[&theme]).map(|_| ()),
+                None => Ok(()),
+            }
+        });
+        match created {
+            Some(Ok(())) => {}
+            Some(Err(e)) => return Err(ValidatorError::Js(e)),
+            None => return Err(ValidatorError::Thread("JSThread widget.validator: stopped".into())),
+        }
+        Ok(TrustedValidator { core, on_diag })
+    }
 
     fn str(&self, name: &'static str, args: Vec<Vec<u8>>) -> Vec<u8> {
         let on_diag = self.on_diag.clone();
-        self.thread.sync(move |s: &ValidatorState| call(s, name, &args, on_diag.as_ref())).unwrap_or_default()
+        self.core.thread.sync(move |s: &ValidatorState| call(s, name, &args, on_diag.as_ref())).unwrap_or_default()
     }
 
     /// `str` measured for the CPU sink.
     fn metered(&self, name: &'static str, args: Vec<Vec<u8>>) -> Vec<u8> {
         let on_diag = self.on_diag.clone();
-        let platform = Arc::clone(&self.platform);
-        self.thread
+        let platform = Arc::clone(&self.core.platform);
+        self.core
+            .thread
             .sync(move |s: &ValidatorState| {
                 if s.cpu_sink.borrow().is_none() {
                     return call(s, name, &args, on_diag.as_ref());
@@ -178,7 +295,8 @@ impl TrustedValidator {
     }
 
     pub fn node_count(&self) -> i32 {
-        self.thread
+        self.core
+            .thread
             .sync(|s: &ValidatorState| {
                 let mut js = s.js.borrow_mut();
                 match js.as_mut().map(|js| js.call("__v_nodeCount", &[])) {
@@ -197,21 +315,14 @@ impl TrustedValidator {
     /// Set once a counted cap was passed under strict (the first `limit` diagnostic's detail): the reason the
     /// owner stops the widget with. Read it after the call that passed the cap returns.
     pub fn stopped(&self) -> Option<Vec<u8>> {
-        lock(&self.stopped).clone()
+        lock(&self.core.stopped).clone()
     }
 
     /// The sink of the CPU time of each call made for the widget's messages: `process_ops`, `validate_query`,
     /// `rewrite_media_query`, `validate_listen`, `validate_prevent_default`, `validate_anim`. None: nothing is
     /// measured.
     pub fn set_cpu_sink(&self, sink: Option<CpuSink>) {
-        self.thread.sync(move |s: &ValidatorState| *s.cpu_sink.borrow_mut() = sink);
-    }
-}
-
-impl Drop for TrustedValidator {
-    fn drop(&mut self) {
-        self.thread.sync(|s: &ValidatorState| *s.js.borrow_mut() = None);
-        self.thread.join();
+        self.core.thread.sync(move |s: &ValidatorState| *s.cpu_sink.borrow_mut() = sink);
     }
 }
 
