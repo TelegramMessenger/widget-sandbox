@@ -426,6 +426,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "twidget_intl"
+version = "0.1.0"
+dependencies = [
+ "twidget_json",
+ "twidget_testkit",
+]
+
+[[package]]
 name = "twidget_js"
 version = "0.1.0"
 dependencies = [

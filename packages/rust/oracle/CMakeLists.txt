@@ -29,3 +29,7 @@ foreach(policy cpu_budget sdk_policy gesture_policy bundle_stamp)
     target_include_directories(${policy}_oracle PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${WS_SANDBOX}/include" "${WS_SANDBOX_SRC}")
 endforeach()
 target_sources(bundle_stamp_oracle PRIVATE "${WS_SANDBOX_SRC}/resources.cpp")
+
+# BasicIntl, the engine's own Intl fallback (intl.cpp; json.h is header only).
+add_executable(intl_oracle intl_oracle.cpp "${WS_SANDBOX_SRC}/intl.cpp")
+target_include_directories(intl_oracle PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${WS_SANDBOX}/include")
