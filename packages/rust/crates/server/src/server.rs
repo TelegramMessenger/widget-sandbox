@@ -73,6 +73,9 @@ pub trait SandboxRemoteSink: Send + Sync {
     fn remote_rendered(&self) {}
     /// The widget's node count after a validated batch, as the engine's side reports it (the client clamps it).
     fn remote_nodes(&self, _nodes: i64) {}
+    /// The height the engine's side's glue lays the widget out at changed, within its place's bounds (an
+    /// in-process host's report; the hosting stream does not carry it).
+    fn remote_height(&self, _height: f64) {}
 }
 
 /// The engine's Intl provider on the engine's side: the host's provider formats each request through the

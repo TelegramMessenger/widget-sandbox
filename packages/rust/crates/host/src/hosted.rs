@@ -365,13 +365,14 @@ impl SandboxHostedRuntime {
             None => Ok(None),
             Some(renderers) => renderers(resources, theme, width, platform),
         });
-        let (diag, ready, rendered, nodes) =
-            (Arc::clone(&self.sink), Arc::clone(&self.sink), Arc::clone(&self.sink), Arc::clone(&self.sink));
+        let (diag, ready, rendered, nodes, height) =
+            (Arc::clone(&self.sink), Arc::clone(&self.sink), Arc::clone(&self.sink), Arc::clone(&self.sink), Arc::clone(&self.sink));
         let reports = GlueReports {
             diag: Some(Box::new(move |kind, detail| diag.remote_diag(kind, detail))),
             renderer_ready: Some(Box::new(move || ready.remote_renderer_ready())),
             rendered: Some(Box::new(move || rendered.remote_rendered())),
             nodes: Some(Box::new(move |n| nodes.remote_nodes(i64::from(n)))),
+            height: Some(Box::new(move |h| height.remote_height(h))),
         };
         let intl: Arc<dyn IntlProvider> = Arc::new(RemoteIntl::new(Arc::clone(&self.sink)));
         let (gate, forwarder, sink) = (Arc::downgrade(&self.gate), self.forwarder.delegate(), Arc::clone(&self.sink));

@@ -177,6 +177,8 @@ pub(crate) struct GlueReports {
     pub renderer_ready: Option<Box<dyn Fn() + Send + Sync>>,
     pub rendered: Option<Box<dyn Fn() + Send + Sync>>,
     pub nodes: Option<Box<dyn Fn(i32) + Send + Sync>>,
+    /// The height the client lays the widget out at changed (the content's, within the bubble's bounds).
+    pub height: Option<Box<dyn Fn(f64) + Send + Sync>>,
 }
 
 /// The served host's glue thread inside its renderer's platform requests as one reading (`GlueWaited`): `at`,
@@ -819,6 +821,7 @@ impl Served {
                 let height = msg.get("height").as_number(0.0);
                 let height = if height < MIN_HEIGHT { MIN_HEIGHT } else { height };
                 let height = if MAX_HEIGHT < height { MAX_HEIGHT } else { height };
+                let mut height_changed = false;
                 let notify = {
                     let mut d = lock(&self.diagnostics);
                     let mut notify = false;
@@ -829,9 +832,13 @@ impl Served {
                     if height != d.height {
                         d.height = height;
                         notify = true;
+                        height_changed = true;
                     }
                     notify
                 };
+                if height_changed && let Some(report) = &self.reports.height {
+                    report(height);
+                }
                 if notify {
                     self.changed();
                 }

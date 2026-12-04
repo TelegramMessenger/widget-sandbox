@@ -347,6 +347,18 @@ fn identifier(name: &str) -> bool {
         && name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'$')
 }
 
+/// What Nova holds of the sandbox bundle evaluated, beyond what QuickJS held for it: the limits widgets were measured
+/// against (8 MB by default) are QuickJS's, and Nova's metered count of the same bundle with nothing of a widget's yet
+/// is about 3 MB more (4.7–5.2 MB against 1.9–2.0 MB on arm64); what a widget then adds costs the same on both.
+const BUNDLE_ROOM_BYTES: usize = 3 << 20;
+
+/// The engine's own limit for a context limit of `memory_limit_bytes`: the limit is for what a widget builds, so the
+/// engine gets the bundle's room on top; no limit stays no limit. A single host value is still bounded by the
+/// context's limit itself.
+fn engine_memory_limit(memory_limit_bytes: usize) -> usize {
+    if memory_limit_bytes == 0 { 0 } else { memory_limit_bytes.saturating_add(BUNDLE_ROOM_BYTES) }
+}
+
 impl NovaContext {
     /// `max_stack_bytes` must stay below the real stack of the thread that enters JS: the engine's JavaScript
     /// gets three quarters of it, counted from each call into the engine.
@@ -363,7 +375,7 @@ impl NovaContext {
             failure_text: RefCell::new(String::new()),
             functions: RefCell::new(Vec::new()),
         });
-        let options = EngineOptions { memory_limit: memory_limit_bytes, stack_limit: max_stack_bytes / 4 * 3 };
+        let options = EngineOptions { memory_limit: engine_memory_limit(memory_limit_bytes), stack_limit: max_stack_bytes / 4 * 3 };
         let account = Rc::new(Account::new());
         let host = NovaHost { shared: Rc::clone(&shared), account: Rc::clone(&account), platform, memory_limit: memory_limit_bytes };
         let created = {
