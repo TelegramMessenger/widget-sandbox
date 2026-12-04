@@ -88,6 +88,25 @@ pub struct WidgetViewer {
     pub is_premium: bool,
 }
 
+/// Where the widget is shown (docs/sdk-v1.md §2.19), fixed for the host's life: a bubble in a chat (the default) or
+/// the bot's profile page, full screen. `TelegramWidget.surface` in the widget; the geometry is the engine's `surface`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum WidgetSurface {
+    #[default]
+    Message,
+    Profile,
+}
+
+impl WidgetSurface {
+    /// The wire name: "message" | "profile".
+    pub fn name(self) -> &'static str {
+        match self {
+            WidgetSurface::Message => "message",
+            WidgetSurface::Profile => "profile",
+        }
+    }
+}
+
 /// Where the widget is and what it may do, from the message and the chat; fixed for the host's life.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct WidgetContext {
@@ -105,6 +124,9 @@ pub struct WidgetContext {
     pub preview: bool,
     /// The client has Gram Wallet for this user.
     pub wallet: bool,
+    /// Where the widget is shown (docs/sdk-v1.md §2.19). On a profile page the client passes the flags of
+    /// `bot_profile_widget` as they are; a page has no chat: the glue gives the widget no `chatType` there.
+    pub surface: WidgetSurface,
 }
 
 /// What the client sends to the bot, as a callback button's press.

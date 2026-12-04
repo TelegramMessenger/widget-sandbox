@@ -5,13 +5,14 @@
 use std::collections::BTreeMap;
 
 use twidget_engine::{
-    SandboxConfig, SandboxHostedStart, SandboxStats, WidgetButtonTokens, WidgetContentSafeArea, WidgetTextTokens, WidgetTheme,
+    SandboxConfig, SandboxHostedStart, SandboxStats, WidgetButtonTokens, WidgetContentSafeArea, WidgetSafeArea, WidgetTextTokens,
+    WidgetTheme,
 };
 use twidget_json::{Json, Surrogates};
 use twidget_sdk_policy as sdk;
 use twidget_sdk_policy::{
     StorageCommit, WalletCall, WalletMethod, WidgetContext, WidgetData, WidgetRequestFailure, WidgetRequestOutcome, WidgetStorage,
-    WidgetViewer,
+    WidgetSurface, WidgetViewer,
 };
 use twidget_stream::{REMOTE_MESSAGE_LIMIT, REMOTE_TEXT_LIMIT, STATS_FIELDS};
 
@@ -155,6 +156,11 @@ fn safe_area_of(o: &Json) -> WidgetContentSafeArea {
     }
 }
 
+fn device_safe_area_of(o: &Json) -> WidgetSafeArea {
+    let side = |key| finite_number(o, key).unwrap_or(0.0);
+    WidgetSafeArea { top: side("top"), right: side("right"), bottom: side("bottom"), left: side("left") }
+}
+
 /// A finite number inside `i64`'s range, truncated toward zero; the range is checked exactly, [-2^63, 2^63).
 fn int64_of(v: &Json) -> Option<i64> {
     let n = v.as_number(0.0);
@@ -175,6 +181,10 @@ fn context_json(c: &WidgetContext) -> Json {
     if let Some(viewer) = &c.viewer {
         o.set("viewer", sdk::viewer_json(viewer));
     }
+    // A bubble, the default, says nothing: the wire of every client that predates the profile page stays as it was.
+    if c.surface == WidgetSurface::Profile {
+        o.set("surface", c.surface.name());
+    }
     o
 }
 
@@ -189,6 +199,11 @@ fn context_of(o: &Json) -> WidgetContext {
         wallet: o.get("wallet").as_bool(false),
         chat_type: string_of(o.get("chatType")).unwrap_or_default(),
         viewer: None,
+        surface: if string_of(o.get("surface")).as_deref() == Some(b"profile".as_slice()) {
+            WidgetSurface::Profile
+        } else {
+            WidgetSurface::Message
+        },
     };
     let viewer = o.get("viewer");
     if viewer.is_object()
@@ -247,6 +262,9 @@ pub fn encode_config(c: &SandboxConfig) -> Vec<u8> {
     o.set("themeParams", string_map_json(&c.theme_params))
         .set("locale", c.locale.as_slice())
         .set("contentSafeArea", c.content_safe_area.json());
+    if c.safe_area != WidgetSafeArea::default() {
+        o.set("safeArea", c.safe_area.json());
+    }
     o.set("storage", StorageCommit { local: Some(c.storage.local.clone()), session: Some(c.storage.session.clone()) }.to_json())
         .set("data", data_json(&c.data))
         .set("context", context_json(&c.context));
@@ -291,6 +309,9 @@ pub fn decode_config(text: &[u8]) -> Option<SandboxConfig> {
     }
     if o.get("contentSafeArea").is_object() {
         c.content_safe_area = safe_area_of(o.get("contentSafeArea"));
+    }
+    if o.get("safeArea").is_object() {
+        c.safe_area = device_safe_area_of(o.get("safeArea"));
     }
     // Each area an object of strings or empty; the quota stays the receiving engine's check.
     let storage = o.get("storage");
@@ -354,10 +375,15 @@ pub fn decode_theme(text: &[u8]) -> Option<WidgetTheme> {
     theme_of(&parse_object(text)?)
 }
 
-/// A hosted start: `{"theme": encode_theme's object, "stoppedLabel": text, "validatedOps": bool}`.
+/// A hosted start: `{"theme": encode_theme's object, "stoppedLabel": text, "validatedOps": bool}`, and a profile
+/// page's `"viewportHeight"`.
 pub fn encode_hosted_start(start: &SandboxHostedStart) -> Vec<u8> {
     let mut o = Json::object();
     o.set("theme", theme_json(&start.theme)).set("stoppedLabel", start.stopped_label.as_slice()).set("validatedOps", start.validated_ops);
+    // A profile page's viewport only: a bubble's start stays as every client that predates the page writes it.
+    if start.viewport_height != 0.0 {
+        o.set("viewportHeight", start.viewport_height);
+    }
     o.dump()
 }
 
@@ -370,6 +396,7 @@ pub fn decode_hosted_start(text: &[u8]) -> Option<SandboxHostedStart> {
         start.stopped_label = label[..label.len().min(REMOTE_TEXT_LIMIT)].to_vec();
     }
     start.validated_ops = o.get("validatedOps").as_bool(false);
+    start.viewport_height = finite_number(&o, "viewportHeight").unwrap_or(0.0);
     Some(start)
 }
 

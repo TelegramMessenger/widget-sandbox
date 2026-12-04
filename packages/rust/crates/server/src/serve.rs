@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 
 use twidget_bundle_stamp::SandboxResources;
-use twidget_engine::{QueryAnswer, SandboxConfig, SandboxHostedStart, SandboxStats, WidgetContentSafeArea, WidgetTheme};
+use twidget_engine::{QueryAnswer, SandboxConfig, SandboxHostedStart, SandboxStats, WidgetContentSafeArea, WidgetSafeArea, WidgetTheme};
 use twidget_js::{JsThread, Platform};
 use twidget_sdk_policy::WidgetData;
 use twidget_stream::{
@@ -31,6 +31,11 @@ pub trait HostedRuntime: Send + Sync {
     fn start(&self, html: &[u8], config: SandboxConfig, start: SandboxHostedStart);
     fn theme(&self, theme: WidgetTheme);
     fn content_safe_area(&self, area: WidgetContentSafeArea);
+    /// The device's edges over a profile page changed (0 in a bubble). Not carried by the hosting stream: an
+    /// in-process host's call only.
+    fn safe_area(&self, _area: WidgetSafeArea) {}
+    /// A profile page's viewport changed (ignored in a bubble). Not carried by the hosting stream either.
+    fn viewport_height(&self, _height: f64) {}
     fn set_data(&self, data: WidgetData);
     fn set_visible(&self, visible: bool);
     /// The host stopped the widget: its engine dies with `reason`.
