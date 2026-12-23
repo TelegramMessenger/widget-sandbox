@@ -307,9 +307,7 @@ void WidgetHost::onAnim(SandboxEngine&, const std::string& json) {
     std::string anims = validator_.validateAnim(json);
     if (anims == "[]") return;
     host([this, anims] {
-        char now[64];
-        std::snprintf(now, sizeof now, "%.17g", QuickJSContext::now() * 1000);
-        toRenderer(std::string("{\"type\":\"anim\",\"now\":") + now + ",\"anims\":" + anims + "}");
+        toRenderer("{\"type\":\"anim\",\"now\":" + Json::number(QuickJSContext::now() * 1000) + ",\"anims\":" + anims + "}");
     });
 }
 

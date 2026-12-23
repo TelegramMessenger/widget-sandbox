@@ -1079,6 +1079,85 @@ static RendererFactory scripted(ScriptedRenderer*& out) {
     };
 }
 
+/// QuickJS number parsing (`JSON.parse`, `parseFloat`, `Number`, float literals), host function number formatting and
+/// `WidgetHost::onAnim` ignore a decimal-comma process `LC_NUMERIC` (Qt calls `setlocale(LC_ALL, "")` at startup),
+/// without mutating the calling thread's locale outside QuickJS.
+TEST(sandbox_and_host_numbers_ignore_lc_numeric) {
+    const char* prev = setlocale(LC_NUMERIC, nullptr);
+    std::string saved = prev ? prev : "C";
+    const char* comma = nullptr;
+    for (const char* name : {"ru_RU.UTF-8", "ru_RU.utf8", "de_DE.UTF-8", "de_DE.utf8", "fr_FR.UTF-8", "ru-RU", "de-DE"}) {
+        if (setlocale(LC_NUMERIC, name)) { comma = name; break; }
+    }
+    if (!comma) { fprintf(stderr, "  (no comma-decimal locale installed; skipped)\n"); return; }
+    struct Restore {
+        std::string s;
+        ~Restore() { setlocale(LC_NUMERIC, s.c_str()); }
+    } restore{saved};
+
+    // 1. Direct QuickJSContext on the comma-locale thread itself: JS float literals, JSON.parse, parseFloat, Number,
+    //    and JS->host float arguments use '.' while leaving the caller thread's LC_NUMERIC intact afterwards.
+    {
+        QuickJSContext ctx(size_t(4) << 20);
+        std::string gotArg;
+        ctx.registerFunction("takeNum", [&](const std::vector<std::string>& args) {
+            gotArg = args.empty() ? "" : args[0];
+            return HostReturn::number(1.5);
+        });
+        auto res = ctx.evaluate(
+            R"js(JSON.stringify([
+                takeNum(1.25),
+                1.5,
+                parseFloat('2.75'),
+                Number('-0.125'),
+                JSON.parse('{"f":1.2345,"n":-2.75}'),
+                JSON.parse('[0,1,0,0]')
+            ]))js",
+            "locale.js");
+        CHECK_MSG(gotArg == "1.25", "host arg: " + gotArg);
+        CHECK_MSG(res.string.value_or("") == R"([1.5,1.5,2.75,-0.125,{"f":1.2345,"n":-2.75},[0,1,0,0]])",
+                  res.string.value_or("<none>"));
+
+        char callerBuf[16];
+        std::snprintf(callerBuf, sizeof callerBuf, "%.1f", 1.5);
+        CHECK_MSG(std::string(callerBuf) == "1,5", std::string("caller thread locale changed: ") + callerBuf);
+    }
+
+    // 2. Full WidgetHost + publicData/chatData at boot and via setData (#4, tdesktop#31597), plus Web Animations `onAnim`.
+    {
+        ScriptedRenderer* renderer = nullptr;
+        WidgetHostOptions options;
+        options.features = {"webAnimations"};
+        options.data.publicData = R"({"f":1.2345,"h":0.5,"n":-2.75,"i":1234500,"s":"1.2345"})";
+        options.data.chatData = R"({"arr":[0,1,0,0],"v":0.25})";
+        WidgetHost host(
+            "<div id='d'>x</div><script>"
+            "window.__boot = [JSON.parse(TelegramWidget.publicData), JSON.parse(TelegramWidget.chatData)];"
+            "window.__updates = [];"
+            "TelegramWidget.onEvent('chatDataChanged', function () { window.__updates.push(JSON.parse(TelegramWidget.chatData)); });"
+            "TelegramWidget.onEvent('publicDataChanged', function () { window.__updates.push(JSON.parse(TelegramWidget.publicData)); });"
+            "document.getElementById('d').animate([{ transform: 'translateX(0px)' }, { transform: 'translateX(10px)' }], 100);"
+            "</script>",
+            WidgetTheme{}, 300, options, RES, scripted(renderer));
+        host.start();
+        CHECK(host.waitLoaded(20));
+        std::string boot = host.probe("JSON.stringify(window.__boot)");
+        CHECK_MSG(boot == R"([{"f":1.2345,"h":0.5,"n":-2.75,"i":1234500,"s":"1.2345"},{"arr":[0,1,0,0],"v":0.25}])", boot);
+
+        WidgetData next;
+        next.chatData = R"({"v":3.14159})";
+        next.publicData = R"({"f":0.125,"n":-1.5})";
+        host.setData(next);
+        std::string upd = host.probe("JSON.stringify(window.__updates)");
+        CHECK_MSG(upd == R"([{"v":3.14159},{"f":0.125,"n":-1.5}])", upd);
+
+        host.onHostThread([] {});
+        auto anims = renderer->sent("anim");
+        CHECK_MSG(!anims.empty() && anims[0]["now"].isNumber(), "onAnim message must be valid JSON with numeric now");
+        host.destroy();
+    }
+}
+
 /// Only renderer events marked `trusted` (the DOM event's isTrusted; every input event of a native renderer) are gestures,
 /// and only pointer ones: keys and the click Enter activates unlock nothing.
 TEST(gestures_need_the_renderers_trusted_flag) {

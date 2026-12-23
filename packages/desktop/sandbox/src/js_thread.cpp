@@ -1,5 +1,9 @@
 #include "twidget/js_thread.h"
 
+#if defined(__APPLE__)
+#include <xlocale.h>
+#endif
+#include <clocale>
 #include <cstring>
 
 #ifdef _WIN32
@@ -125,6 +129,13 @@ void JSThread::join() {
 }
 
 void JSThread::run() {
+#if defined(_WIN32)
+    _configthreadlocale(_ENABLE_PER_THREAD_LOCALE);
+    std::setlocale(LC_NUMERIC, "C");
+#elif !defined(__ANDROID__) && !defined(__NetBSD__)
+    static const locale_t c = newlocale(LC_NUMERIC_MASK, "C", (locale_t)0);
+    if (c) uselocale(c);
+#endif
     for (;;) {
         std::function<void()> task;
         {

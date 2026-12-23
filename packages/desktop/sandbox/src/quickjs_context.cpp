@@ -1,12 +1,17 @@
 #include "twidget/quickjs_context.h"
+#include "twidget/json.h"
 
 #ifdef _WIN32
 #include <windows.h>
 #else
 #include <time.h>
 #endif
+#if defined(__APPLE__)
+#include <xlocale.h>
+#endif
 
 #include <chrono>
+#include <clocale>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -16,6 +21,49 @@ extern "C" {
 }
 
 namespace twidget {
+
+namespace {
+
+// QuickJS calls plain `strtod` in `JSON.parse` and `js_atof`, which follows `LC_NUMERIC`
+// (Qt calls `setlocale(LC_ALL, "")` at startup: decimal-comma locales truncate `"1.2345"`
+// to `1` and read `"[0,1]"` across the comma as `0.1`). Pin `LC_NUMERIC` to `"C"` on the
+// calling thread only, and restore it on exit.
+struct CLocaleScope {
+#if defined(_WIN32)
+    int prevMode = _configthreadlocale(_ENABLE_PER_THREAD_LOCALE);
+    std::string prevLocale;
+    bool restoreLocale = false;
+    CLocaleScope() {
+        const char* cur = std::setlocale(LC_NUMERIC, nullptr);
+        if (!cur || !(cur[0] == 'C' && cur[1] == '\0')) {
+            if (cur) {
+                prevLocale = cur;
+                restoreLocale = true;
+            }
+            std::setlocale(LC_NUMERIC, "C");
+        }
+    }
+    ~CLocaleScope() {
+        if (restoreLocale) std::setlocale(LC_NUMERIC, prevLocale.c_str());
+        if (prevMode != -1 && prevMode != _ENABLE_PER_THREAD_LOCALE) _configthreadlocale(prevMode);
+    }
+#elif defined(__ANDROID__) || defined(__NetBSD__)
+    CLocaleScope() = default;
+#else
+    locale_t prev = (locale_t)0;
+    CLocaleScope() {
+        static const locale_t c = newlocale(LC_NUMERIC_MASK, "C", (locale_t)0);
+        if (c) prev = uselocale(c);
+    }
+    ~CLocaleScope() {
+        if (prev) uselocale(prev);
+    }
+#endif
+    CLocaleScope(const CLocaleScope&) = delete;
+    CLocaleScope& operator=(const CLocaleScope&) = delete;
+};
+
+} // namespace
 
 struct QuickJSTrampoline {
     static JSValue call(JSContext* ctx, JSValue /*this*/, int argc, JSValue* argv, int magic) {
@@ -31,10 +79,8 @@ struct QuickJSTrampoline {
                 if (c) qjs_free_cstring(ctx, c);
             } else if (qjs_is_number(v)) {
                 double d = qjs_to_float64(ctx, v);
-                char buf[64];
-                if (d == std::floor(d) && std::fabs(d) < 1e15) snprintf(buf, sizeof buf, "%lld", (long long)d);
-                else snprintf(buf, sizeof buf, "%.17g", d);
-                args.emplace_back(buf);
+                if (std::isfinite(d)) args.push_back(Json::number(d));
+                else args.emplace_back(std::isnan(d) ? "NaN" : (d < 0 ? "-Infinity" : "Infinity"));
             } else {
                 args.emplace_back();
             }
@@ -80,6 +126,7 @@ double QuickJSContext::threadCpuTime() {
 }
 
 QuickJSContext::QuickJSContext(size_t memoryLimitBytes, size_t maxStackBytes) {
+    CLocaleScope cLocale;
     runtime_ = JS_NewRuntime();
     JS_SetMemoryLimit(runtime_, memoryLimitBytes);
     JS_SetMaxStackSize(runtime_, maxStackBytes);
@@ -106,6 +153,7 @@ QuickJSContext::~QuickJSContext() {
 size_t QuickJSContext::memoryUsed() const { return qjs_memory_used(runtime_); }
 
 void QuickJSContext::registerFunction(const std::string& name, HostFunction fn) {
+    CLocaleScope cLocale;
     int magic = int(functions_.size());
     functions_.push_back(std::move(fn));
     JSValue f = qjs_new_cfunction_magic(context_, &QuickJSTrampoline::call, name.c_str(), 2, magic);
@@ -140,6 +188,7 @@ static JSResult readResult(JSContext* ctx, JSValue v) {
 }
 
 JSResult QuickJSContext::evaluate(const std::string& code, const std::string& filename, bool asModule) {
+    CLocaleScope cLocale;
     enter();
     JSValue v = qjs_eval(context_, code.c_str(), code.size(), filename.c_str(), asModule);
     if (qjs_is_exception(v)) throw takeException();
@@ -147,6 +196,7 @@ JSResult QuickJSContext::evaluate(const std::string& code, const std::string& fi
 }
 
 JSResult QuickJSContext::evaluateBytecode(const std::vector<uint8_t>& blob, const std::string& source) {
+    CLocaleScope cLocale;
     enter();
     JSValue v = qjs_eval_bytecode(context_, blob.data(), blob.size(), source.data(), source.size());
     if (qjs_is_exception(v)) throw takeException();
@@ -154,6 +204,7 @@ JSResult QuickJSContext::evaluateBytecode(const std::vector<uint8_t>& blob, cons
 }
 
 std::vector<uint8_t> QuickJSContext::compileBytecode(const std::string& code, const std::string& filename) {
+    CLocaleScope cLocale;
     enter();
     size_t len = 0;
     uint8_t* blob = qjs_compile_bytecode(context_, code.data(), code.size(), filename.c_str(), &len);
@@ -164,6 +215,7 @@ std::vector<uint8_t> QuickJSContext::compileBytecode(const std::string& code, co
 }
 
 bool QuickJSContext::captureGlobalFunction(const std::string& name) {
+    CLocaleScope cLocale;
     enter();
     JSValue fn = qjs_get_global_prop(context_, name.c_str());
     if (!qjs_is_function(context_, fn)) {
@@ -182,6 +234,7 @@ bool QuickJSContext::captureGlobalFunction(const std::string& name) {
 }
 
 JSResult QuickJSContext::call(const std::string& name, const std::vector<std::string>& args) {
+    CLocaleScope cLocale;
     enter();
     const JSValue* kept = nullptr;
     for (Captured* c : captured_) if (c->name == name) kept = &c->fn;
@@ -203,6 +256,7 @@ JSResult QuickJSContext::call(const std::string& name, const std::vector<std::st
 bool QuickJSContext::hasPendingJob() const { return qjs_is_job_pending(runtime_); }
 
 void QuickJSContext::executePendingJobs(const std::function<void(const JSError&)>& onError) {
+    CLocaleScope cLocale;
     enter();
     for (int i = 0; i < 100; i++) {
         JSContext* ctx = nullptr;
