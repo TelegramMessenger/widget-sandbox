@@ -606,30 +606,358 @@ impl Renderer {
     }
 
     fn match_media(&self, query: &str) -> bool {
-        let q = query.to_ascii_lowercase();
-        if q.contains("prefers-color-scheme") {
-            return q.contains("dark") == self.dark;
+        let q = query.trim().to_ascii_lowercase();
+        if q.is_empty() {
+            return true;
         }
-        let px = |key: &str| -> Option<f64> {
-            let i = q.find(key)?;
-            let rest = &q[i + key.len()..];
-            let rest = rest.trim_start_matches([' ', ':']);
-            let num: String = rest.chars().take_while(|c| c.is_ascii_digit() || *c == '.').collect();
-            num.parse().ok()
+        let Some(parts) = Self::split_media_top(&q, b',') else {
+            return false;
         };
-        if let Some(v) = px("max-width") {
-            return self.width <= v;
+        parts.into_iter().any(|part| {
+            self.eval_media_query(part)
+                .ok()
+                .flatten()
+                .unwrap_or(false)
+        })
+    }
+
+    fn split_media_top(s: &str, sep: u8) -> Option<Vec<&str>> {
+        let bytes = s.as_bytes();
+        let mut out = Vec::new();
+        let mut depth = 0usize;
+        let mut start = 0usize;
+        for (i, &b) in bytes.iter().enumerate() {
+            match b {
+                b'(' => {
+                    depth += 1;
+                    if depth > 32 {
+                        return None;
+                    }
+                }
+                b')' => {
+                    if depth == 0 {
+                        return None;
+                    }
+                    depth -= 1;
+                }
+                _ if b == sep && depth == 0 => {
+                    out.push(&s[start..i]);
+                    start = i + 1;
+                }
+                _ => {}
+            }
         }
-        if let Some(v) = px("min-width") {
-            return self.width >= v;
+        if depth != 0 {
+            return None;
         }
-        if q.contains("hover") {
-            return q.contains("none");
+        out.push(&s[start..]);
+        Some(out)
+    }
+
+    fn strip_media_kw<'a>(s: &'a str, kw: &str) -> Option<&'a str> {
+        let rest = s.strip_prefix(kw)?;
+        if rest.is_empty() {
+            Some("")
+        } else if rest.starts_with(|c: char| c.is_ascii_whitespace() || c == '(') {
+            Some(rest.trim_start())
+        } else {
+            None
         }
-        if q.contains("pointer") {
-            return q.contains("coarse");
+    }
+
+    fn find_closing_paren(s: &str) -> Option<usize> {
+        let mut depth = 0usize;
+        for (i, b) in s.bytes().enumerate() {
+            match b {
+                b'(' => depth += 1,
+                b')' => {
+                    depth = depth.checked_sub(1)?;
+                    if depth == 0 {
+                        return Some(i);
+                    }
+                }
+                _ => {}
+            }
         }
-        false
+        None
+    }
+
+    fn kleene_and(a: Option<bool>, b: Option<bool>) -> Option<bool> {
+        match (a, b) {
+            (Some(false), _) | (_, Some(false)) => Some(false),
+            (Some(true), Some(true)) => Some(true),
+            _ => None,
+        }
+    }
+
+    fn kleene_or(a: Option<bool>, b: Option<bool>) -> Option<bool> {
+        match (a, b) {
+            (Some(true), _) | (_, Some(true)) => Some(true),
+            (Some(false), Some(false)) => Some(false),
+            _ => None,
+        }
+    }
+
+    fn eval_media_query(&self, raw: &str) -> Result<Option<bool>, ()> {
+        let s = raw.trim();
+        if s.is_empty() {
+            return Err(());
+        }
+        if s.starts_with('(') {
+            return self.eval_media_condition(s, 0, true);
+        }
+        let (negated, rest) = if let Some(after_not) = Self::strip_media_kw(s, "not") {
+            if after_not.starts_with('(') {
+                return self.eval_media_condition(s, 0, true);
+            }
+            (true, after_not)
+        } else if let Some(after_only) = Self::strip_media_kw(s, "only") {
+            if after_only.is_empty() || after_only.starts_with('(') {
+                return Err(());
+            }
+            (false, after_only)
+        } else {
+            (false, s)
+        };
+        let end = rest
+            .find(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
+            .unwrap_or(rest.len());
+        let media_type = &rest[..end];
+        if !media_type.bytes().next().is_some_and(|b| b.is_ascii_alphabetic()) {
+            return Err(());
+        }
+        let type_matches = matches!(media_type, "all" | "screen");
+        let tail = rest[end..].trim_start();
+        let combined = if tail.is_empty() {
+            Some(type_matches)
+        } else {
+            let cond = Self::strip_media_kw(tail, "and").ok_or(())?;
+            if !cond.starts_with('(') {
+                return Err(());
+            }
+            Self::kleene_and(Some(type_matches), self.eval_media_condition(cond, 0, false)?)
+        };
+        Ok(if negated { combined.map(|b| !b) } else { combined })
+    }
+
+    fn eval_media_condition(&self, s: &str, depth: usize, allow_or: bool) -> Result<Option<bool>, ()> {
+        if depth > 32 {
+            return Err(());
+        }
+        let s = s.trim();
+        if let Some(rest) = Self::strip_media_kw(s, "not") {
+            if !rest.starts_with('(') || Self::find_closing_paren(rest) != Some(rest.len() - 1) {
+                return Err(());
+            }
+            return Ok(self.eval_in_parens(rest, depth + 1)?.map(|b| !b));
+        }
+        let mut cur = s;
+        let mut acc: Option<Option<bool>> = None;
+        let mut join_op: Option<&str> = None;
+        loop {
+            cur = cur.trim_start();
+            if !cur.starts_with('(') {
+                return Err(());
+            }
+            let close = Self::find_closing_paren(cur).ok_or(())?;
+            let term = self.eval_in_parens(&cur[..=close], depth + 1)?;
+            acc = Some(match (acc, join_op) {
+                (None, _) => term,
+                (Some(prev), Some("and")) => Self::kleene_and(prev, term),
+                (Some(prev), Some("or")) => Self::kleene_or(prev, term),
+                _ => return Err(()),
+            });
+            cur = cur[close + 1..].trim_start();
+            if cur.is_empty() {
+                return Ok(acc.unwrap_or(Some(false)));
+            }
+            let (op, next) = match Self::strip_media_kw(cur, "and") {
+                Some(r) => ("and", r),
+                None if allow_or => match Self::strip_media_kw(cur, "or") {
+                    Some(r) => ("or", r),
+                    None => return Err(()),
+                },
+                None => return Err(()),
+            };
+            if let Some(prev_op) = join_op {
+                if prev_op != op {
+                    return Err(());
+                }
+            }
+            join_op = Some(op);
+            cur = next;
+        }
+    }
+
+    fn eval_in_parens(&self, s: &str, depth: usize) -> Result<Option<bool>, ()> {
+        let inner = s[1..s.len() - 1].trim();
+        if inner.is_empty() {
+            return Err(());
+        }
+        if inner.starts_with('(') || Self::strip_media_kw(inner, "not").is_some_and(|r| r.starts_with('(')) {
+            return self.eval_media_condition(inner, depth, true);
+        }
+        Ok(self.eval_media_feature(inner))
+    }
+
+    fn aspect_ratio(&self) -> f64 {
+        self.width / (self.vp_height.max(1) as f64)
+    }
+
+    fn parse_css_px(val: &str) -> Option<f64> {
+        let val = val.trim();
+        let split = val
+            .find(|c: char| !(c.is_ascii_digit() || c == '.' || c == '+' || c == '-'))
+            .unwrap_or(val.len());
+        let num: f64 = val[..split].parse().ok()?;
+        if !num.is_finite() {
+            return None;
+        }
+        match val[split..].trim() {
+            "px" => Some(num),
+            "em" | "rem" => Some(num * 16.0),
+            "" if num == 0.0 => Some(0.0),
+            _ => None,
+        }
+    }
+
+    fn parse_ratio(val: &str) -> Option<f64> {
+        let val = val.trim();
+        if let Some((a, b)) = val.split_once('/') {
+            let num: f64 = a.trim().parse().ok()?;
+            let den: f64 = b.trim().parse().ok()?;
+            if num.is_finite() && den.is_finite() && num >= 0.0 && den > 0.0 {
+                return Some(num / den);
+            }
+            return None;
+        }
+        let r: f64 = val.parse().ok()?;
+        (r.is_finite() && r >= 0.0).then_some(r)
+    }
+
+    fn eval_media_feature(&self, feat: &str) -> Option<bool> {
+        let vp_h = self.vp_height as f64;
+        if let Some((name, val)) = feat.split_once(':') {
+            let (name, val) = (name.trim(), val.trim());
+            if val.is_empty() {
+                return None;
+            }
+            return match name {
+                "min-width" => Self::parse_css_px(val).map(|v| self.width >= v),
+                "max-width" => Self::parse_css_px(val).map(|v| self.width <= v),
+                "width" => Self::parse_css_px(val).map(|v| (self.width - v).abs() < 0.5),
+                "min-height" => Self::parse_css_px(val).map(|v| vp_h >= v),
+                "max-height" => Self::parse_css_px(val).map(|v| vp_h <= v),
+                "height" => Self::parse_css_px(val).map(|v| (vp_h - v).abs() < 0.5),
+                "orientation" => match val {
+                    "portrait" => Some(vp_h >= self.width),
+                    "landscape" => Some(self.width > vp_h),
+                    _ => None,
+                },
+                "aspect-ratio" => Self::parse_ratio(val).map(|r| (self.aspect_ratio() - r).abs() < 1e-4),
+                "min-aspect-ratio" => Self::parse_ratio(val).map(|r| self.aspect_ratio() >= r - 1e-9),
+                "max-aspect-ratio" => Self::parse_ratio(val).map(|r| self.aspect_ratio() <= r + 1e-9),
+                "prefers-color-scheme" => match val {
+                    "dark" => Some(self.dark),
+                    "light" => Some(!self.dark),
+                    _ => None,
+                },
+                "prefers-reduced-motion" => match val {
+                    "no-preference" => Some(true),
+                    "reduce" => Some(false),
+                    _ => None,
+                },
+                "hover" | "any-hover" => match val {
+                    "none" => Some(true),
+                    "hover" => Some(false),
+                    _ => None,
+                },
+                "pointer" | "any-pointer" => match val {
+                    "coarse" => Some(true),
+                    "fine" | "none" => Some(false),
+                    _ => None,
+                },
+                _ => None,
+            };
+        }
+        if feat.contains(['<', '>', '=']) {
+            return self.eval_media_range(feat);
+        }
+        match feat {
+            "width" => Some(self.width > 0.0),
+            "height" => Some(vp_h > 0.0),
+            "aspect-ratio" => Some(self.width > 0.0 && vp_h > 0.0),
+            "orientation" | "prefers-color-scheme" => Some(true),
+            "prefers-reduced-motion" | "hover" | "any-hover" => Some(false),
+            "pointer" | "any-pointer" => Some(true),
+            _ => None,
+        }
+    }
+
+    fn eval_media_range(&self, feat: &str) -> Option<bool> {
+        let mut tokens: Vec<&str> = Vec::new();
+        let mut ops: Vec<&str> = Vec::new();
+        let bytes = feat.as_bytes();
+        let mut start = 0usize;
+        let mut i = 0usize;
+        while i < bytes.len() {
+            if matches!(bytes[i], b'<' | b'>' | b'=') {
+                tokens.push(feat[start..i].trim());
+                let op_len = if bytes.get(i + 1) == Some(&b'=') && bytes[i] != b'=' { 2 } else { 1 };
+                ops.push(&feat[i..i + op_len]);
+                i += op_len;
+                start = i;
+            } else {
+                i += 1;
+            }
+        }
+        tokens.push(feat[start..].trim());
+        if tokens.iter().any(|t| t.is_empty()) {
+            return None;
+        }
+        let dim = |name: &str| -> Option<(f64, bool)> {
+            match name {
+                "width" => Some((self.width, false)),
+                "height" => Some((self.vp_height as f64, false)),
+                "aspect-ratio" => Some((self.aspect_ratio(), true)),
+                _ => None,
+            }
+        };
+        let parse_val = |raw: &str, is_ratio: bool| -> Option<f64> {
+            if is_ratio { Self::parse_ratio(raw) } else { Self::parse_css_px(raw) }
+        };
+        let cmp = |lhs: f64, op: &str, rhs: f64| -> Option<bool> {
+            match op {
+                "<" => Some(lhs < rhs),
+                "<=" => Some(lhs <= rhs),
+                ">" => Some(lhs > rhs),
+                ">=" => Some(lhs >= rhs),
+                "=" => Some((lhs - rhs).abs() < 1e-4),
+                _ => None,
+            }
+        };
+        match ops.as_slice() {
+            [op] => {
+                if let Some((d, ratio)) = dim(tokens[0]) {
+                    cmp(d, op, parse_val(tokens[1], ratio)?)
+                } else {
+                    let (d, ratio) = dim(tokens[1])?;
+                    cmp(parse_val(tokens[0], ratio)?, op, d)
+                }
+            }
+            [op1, op2] => {
+                let same_dir = (op1.starts_with('<') && op2.starts_with('<'))
+                    || (op1.starts_with('>') && op2.starts_with('>'));
+                if !same_dir {
+                    return None;
+                }
+                let (d, ratio) = dim(tokens[1])?;
+                let v1 = parse_val(tokens[0], ratio)?;
+                let v2 = parse_val(tokens[2], ratio)?;
+                Some(cmp(v1, op1, d)? && cmp(d, op2, v2)?)
+            }
+            _ => None,
+        }
     }
 
     /// Widget id of a Blitz node, or of its nearest mapped ancestor.
@@ -817,9 +1145,14 @@ impl EventHandler for Collector<'_> {
                 ev.insert("offsetY".into(), json!(p.element.y));
                 ev.insert("button".into(), json!(p.button as u8));
                 ev.insert("buttons".into(), json!(p.buttons.bits()));
-                ev.insert("detail".into(), json!(if name == "click" { 1 } else { 0 }));
+                let detail = match name {
+                    "click" => 1,
+                    "dblclick" => 2,
+                    _ => 0,
+                };
+                ev.insert("detail".into(), json!(detail));
                 ev.insert("modifiers".into(), json!(0));
-                if name.starts_with("pointer") || name == "click" {
+                if name.starts_with("pointer") || name == "click" || name == "dblclick" {
                     let pid = match p.id { BlitzPointerId::Finger(n) => n as i64 + 2, BlitzPointerId::Pen => 1, BlitzPointerId::Mouse => 1 };
                     ev.insert("pointerId".into(), json!(pid));
                     ev.insert("pointerType".into(), json!(if p.is_mouse() { "mouse" } else if p.is_pen() { "pen" } else { "touch" }));
@@ -979,6 +1312,116 @@ mod tests {
         #[cfg(not(target_vendor = "apple"))]
         println!("ios font: emoji {emoji} px");
         assert!(emoji > 100, "the emoji must paint with the iOS font ({emoji} px)");
+    }
+
+    #[test]
+    fn match_media_evaluates_compound_rewritten_and_list_queries() {
+        let mut r = Renderer::new(360.0, 2.0, false, crate::fonts());
+        // Validator.rewriteMediaQuery rewrites prefers-color-scheme to ALWAYS (min-width: 0px)
+        // and NEVER (min-width: 99999px); compound `and` queries must require every clause.
+        assert!(!r.match_media("(max-width: 500px) and (min-width: 99999px)"));
+        assert!(r.match_media("(max-width: 500px) and (min-width: 0px)"));
+        assert!(!r.match_media("(min-width: 0px) and (min-width: 99999px)"));
+
+        // Media types, `only`, `not`, and multi-clause conjunctions.
+        assert!(r.match_media("screen and (min-width: 200px) and (max-width: 500px)"));
+        assert!(!r.match_media("screen and (min-width: 400px) and (max-width: 500px)"));
+        assert!(r.match_media("only screen and (max-width: 500px)"));
+        assert!(r.match_media("not screen and (min-width: 500px)"));
+        assert!(!r.match_media("not screen and (max-width: 500px)"));
+        assert!(r.match_media("all"));
+        assert!(r.match_media("screen"));
+        assert!(!r.match_media("not all"));
+        assert!(!r.match_media("print"));
+        assert!(r.match_media("not print"));
+        assert!(r.match_media("not (min-width: 99999px)"));
+
+        // Comma-separated OR lists and nested boolean conditions.
+        assert!(r.match_media("(max-width: 200px), (min-width: 300px) and (max-width: 400px)"));
+        assert!(!r.match_media("(max-width: 200px), (min-width: 500px)"));
+        assert!(r.match_media("((max-width: 200px) or (min-width: 300px)) and (not (min-width: 99999px))"));
+        assert!(r.match_media("(200px <= width <= 400px)"));
+        assert!(!r.match_media("(400px <= width <= 600px)"));
+
+        // Height, interaction, and direct color-scheme features.
+        assert!(r.match_media("(min-height: 20px) and (max-height: 100px)"));
+        assert!(!r.match_media("(min-height: 100px)"));
+        assert!(r.match_media("(hover: none) and (pointer: coarse)"));
+        assert!(!r.match_media("(hover: hover)"));
+        assert!(!r.match_media("(pointer: fine)"));
+        assert!(r.match_media("(prefers-color-scheme: light)"));
+        assert!(!r.match_media("(prefers-color-scheme: dark)"));
+
+        let mut out = Vec::new();
+        r.set_theme(true, &mut out);
+        assert!(r.match_media("(prefers-color-scheme: dark) and (max-width: 500px)"));
+        assert!(!r.match_media("(prefers-color-scheme: light) and (max-width: 500px)"));
+
+        let reply = r.receive(&json!({
+            "type": "query",
+            "qid": 7,
+            "query": { "q": "matchMedia", "query": "(max-width: 500px) and (min-width: 99999px)" }
+        }));
+        assert_eq!(reply[0]["result"]["matches"], json!(false));
+    }
+
+    #[test]
+    fn double_click_serializes_detail_two_and_pointer_metadata() {
+        let mut r = Renderer::new(200.0, 1.0, false, crate::fonts());
+        r.receive(&json!({
+            "type": "ops",
+            "ops": [{ "op": "el", "id": 1, "tag": "body", "adopt": "body" }]
+        }));
+        r.receive(&json!({ "type": "listen", "types": ["dblclick", "mousedown"] }));
+
+        let ptr_ev = BlitzPointerEvent {
+            id: BlitzPointerId::Finger(0),
+            is_primary: true,
+            coords: PointerCoords {
+                page_x: 12.0, page_y: 34.0, screen_x: 12.0, screen_y: 34.0, client_x: 12.0, client_y: 34.0,
+            },
+            button: MouseEventButton::Main,
+            buttons: MouseEventButtons::None,
+            mods: Default::default(),
+            details: PointerDetails { pressure: 0.5, ..Default::default() },
+            element: blitz_traits::events::Point { x: 5.0, y: 6.0 },
+            active_pointers: Default::default(),
+        };
+
+        let body_nid = r.body;
+        let chain = [body_nid];
+        let mut events = Vec::new();
+        {
+            let mut collector = Collector {
+                ids: &r.ids,
+                interest: &r.interest,
+                prevent: &r.prevent,
+                out: &mut events,
+            };
+            let doc: &mut dyn Document = &mut r.doc;
+            let mut click = DomEvent::new(body_nid, DomEventData::Click(ptr_ev.clone()));
+            collector.handle_event(&chain, &mut click, doc, &mut EventState::default());
+            let mut dblclick = DomEvent::new(body_nid, DomEventData::DoubleClick(ptr_ev.clone()));
+            collector.handle_event(&chain, &mut dblclick, doc, &mut EventState::default());
+            let mut mousedown = DomEvent::new(body_nid, DomEventData::MouseDown(ptr_ev));
+            collector.handle_event(&chain, &mut mousedown, doc, &mut EventState::default());
+        }
+
+        assert_eq!(events.len(), 3);
+        assert_eq!(events[0]["type"], json!("click"));
+        assert_eq!(events[0]["detail"], json!(1));
+        assert_eq!(events[0]["pointerId"], json!(2));
+
+        assert_eq!(events[1]["type"], json!("dblclick"));
+        assert_eq!(events[1]["detail"], json!(2));
+        assert_eq!(events[1]["pointerId"], json!(2));
+        assert_eq!(events[1]["pointerType"], json!("touch"));
+        assert_eq!(events[1]["isPrimary"], json!(true));
+        assert_eq!(events[1]["pressure"], json!(0.5));
+
+        assert_eq!(events[2]["type"], json!("mousedown"));
+        assert_eq!(events[2]["detail"], json!(0));
+        assert!(events[2].get("pointerId").is_none());
     }
 }
 
