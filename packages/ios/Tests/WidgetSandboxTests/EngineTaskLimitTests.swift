@@ -48,9 +48,7 @@ final class EngineTaskLimitTests: QuickJSTestCase {
         func engine(_ engine: SandboxEngine, died reason: String) { note { _died = reason } }
     }
 
-    private var backends: [QuickJSBackend] {
-        QuickJSBackend.isNovaAvailable ? [.native, .nova] : [.native]
-    }
+    private var backends: [QuickJSBackend] { [.nova] }
 
     private func start(_ html: String, backend: QuickJSBackend, remote: Bool = false) -> (SandboxEngine, Recorder) {
         let engine = remote

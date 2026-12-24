@@ -1,20 +1,17 @@
 // One JavaScript runtime and context behind one interface, whichever engine runs
-// it: Nova (NovaEngine.swift), or, when the WidgetSandboxQuickJS target is linked,
-// the native QuickJS engine or the same engine inside a wasm2c box
-// (docs/decisions.md, "QuickJS in a wasm2c box"). WidgetSandbox itself links no
-// QuickJS: those two register here at run time (`QuickJSEngineRegistry`) when a
-// client calls `registerQuickJSEngines()`, and a process without them fails closed. All methods must be called from the
+// it. WidgetSandbox itself links no engine: Nova (WidgetSandboxNova) registers here
+// at run time (`QuickJSEngineRegistry`), and a backend nobody registered fails
+// closed. The package builds no QuickJS. All methods must be called from the
 // thread/queue that owns the context.
 
 import Foundation
 
-/// Which build of QuickJS runs a widget's code.
+/// Which engine runs a widget's code. The names go over the wire between an app and its engine process, so the two
+/// QuickJS ones stay although this package builds neither.
 public enum QuickJSBackend: String {
-    /// quickjs-ng compiled into the process, from the WidgetSandboxQuickJS target; fails closed where it is not registered.
+    /// quickjs-ng compiled into the process. This branch builds no QuickJS, so it fails closed.
     case native
-    /// The same engine commit compiled to wasm and back to C, in a memory of its own: a memory bug in the engine
-    /// reads and writes that memory only, or ends the process. macOS only for now (`isBoxedAvailable`); slower
-    /// (JS about 1.4 times with guard pages). The validator's engine stays native.
+    /// The same engine inside a wasm2c box (docs/decisions.md). Not built here either: it fails closed.
     case boxed
     /// Nova (`packages/nova-engine`): a JavaScript engine written in Rust with no `unsafe`, so a script cannot reach
     /// undefined behaviour in it, behind a small audited C interface. macOS only (`isNovaAvailable`); it runs the
@@ -32,7 +29,7 @@ public enum QuickJSBackend: String {
         QuickJSEngineRegistry.registration(for: .boxed)?.isAvailable() ?? false
     }
 
-    /// Whether this build can run `.native`: WidgetSandboxQuickJS is linked.
+    /// Whether this process registered a native engine; this package has none.
     public static var isNativeAvailable: Bool {
         QuickJSEngineRegistry.registration(for: .native)?.isAvailable() ?? false
     }
@@ -76,7 +73,7 @@ public enum QuickJSBackend: String {
     func registerSideChannelFunction(_ name: String, _ handler: @escaping ([Widget3DArgument]) -> HostReturn) -> Bool { false }
 }
 
-/// What `QuickJSContext` needs from an engine. SPI for the engines of WidgetSandboxQuickJS; the rest of the package
+/// What `QuickJSContext` needs from an engine. SPI for WidgetSandboxNova; the rest of the package
 /// and its clients see `QuickJSContext` only.
 @_spi(QuickJSEngines) public protocol QuickJSEngine: AnyObject {
     var deadline: TimeInterval { get set }
@@ -106,7 +103,7 @@ public enum QuickJSBackend: String {
     func registerSideChannelFunction(_ name: String, _ handler: @escaping ([Widget3DArgument]) -> HostReturn) -> Bool
 }
 
-/// An engine WidgetSandboxQuickJS provides for `.native` or `.boxed`.
+/// An engine a target provides for one backend.
 @_spi(QuickJSEngines) public struct QuickJSEngineRegistration {
     public let isAvailable: () -> Bool
     public let description: () -> String
@@ -119,10 +116,8 @@ public enum QuickJSBackend: String {
     }
 }
 
-/// The QuickJS engines of this process. WidgetSandboxQuickJS registers them, with the bundles' `.qbc`, when its
-/// `registerQuickJSEngines()` is called, and only then: nothing here looks for that target, so a process that does
-/// not make that call (an app that does not link the target) has no QuickJS, and `.native` and `.boxed` fail closed.
-/// Nova registers here too, from WidgetSandboxNova (`registerNovaEngine()`).
+/// The engines of this process. Nova registers here from WidgetSandboxNova (`registerNovaEngine()`), and only when that
+/// is called. Nothing registers `.native` or `.boxed`, so both fail closed.
 @_spi(QuickJSEngines) public enum QuickJSEngineRegistry {
     private static let lock = NSLock()
     private static var engines: [QuickJSBackend: QuickJSEngineRegistration] = [:]
@@ -170,11 +165,10 @@ public final class QuickJSContext {
     public init(memoryLimitBytes: Int, maxStackBytes: Int = 384 << 10, backend: QuickJSBackend = .default) {
         self.backend = backend
         do {
-            if backend == .boxed, let reason = Self.boxedFailureForTesting { throw QuickJSError.engineFault(reason) }
             guard let registration = QuickJSEngineRegistry.registration(for: backend) else {
                 switch backend {
-                case .native: throw QuickJSError.engineFault("native QuickJS is not part of this build (WidgetSandboxQuickJS is not registered)")
-                case .boxed: throw QuickJSError.engineFault("the boxed QuickJS engine is not part of this build (WidgetSandboxQuickJS is not registered, macOS only)")
+                case .native: throw QuickJSError.engineFault("native QuickJS is not part of this build")
+                case .boxed: throw QuickJSError.engineFault("the boxed QuickJS engine is not part of this build")
                 case .nova: throw QuickJSError.engineFault("the Nova engine is not part of this process (WidgetSandboxNova is not registered, macOS only)")
                 }
             }
@@ -186,9 +180,6 @@ public final class QuickJSContext {
             unavailableReason = reason
         }
     }
-
-    /// For the tests: makes every new boxed context fail with this reason, as a build without the box does.
-    static var boxedFailureForTesting: String?
 
     /// "native QuickJS", the boxed engine with the commit it was built from and how its memory is fenced, or Nova's
     /// version with its commit.

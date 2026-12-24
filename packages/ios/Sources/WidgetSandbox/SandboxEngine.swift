@@ -1951,8 +1951,8 @@ public final class SandboxResources {
     public let sandboxBundle: String
     public let rendererBundle: String
     public let validatorBundle: String
-    /// Precompiled bytecode of the bundles (`.qbc`, built with the `.js`): next to them in `bundle`, else the copy
-    /// WidgetSandboxQuickJS registers; nil without QuickJS.
+    /// Precompiled bytecode of the bundles (`.qbc`, built with the `.js`): next to them in `bundle`, else a registered
+    /// copy; nil here, where no engine runs bytecode.
     public let sandboxBytecode: Data?
     public let validatorBytecode: Data?
     /// Why this glue refuses these bundles (the first bundle whose stamp is not this glue's protocol, profile and
@@ -1961,7 +1961,7 @@ public final class SandboxResources {
     public let refusal: String?
 
     /// Name of the bundle `WidgetSandboxResources` builds; a client that runs widget JavaScript in its own process links
-    /// that product (WidgetSandboxNova and WidgetSandboxQuickJS do). A client that does not finds none and gets empty
+    /// that product (WidgetSandboxNova does). A client that does not finds none and gets empty
     /// bundles with `refusal` set: nothing it does in process can run them, and nothing traps.
     public static let resourceBundleName = "WidgetSandbox_WidgetSandboxResources.bundle"
     public static let missingRefusal = "the widget sandbox resources are not in this process"

@@ -2,8 +2,8 @@ import XCTest
 @testable import WidgetSandbox
 @testable import WidgetSandboxNova
 
-/// The Nova engine (packages/nova-engine) behind the same `QuickJSContext` as QuickJS: the same host functions with the
-/// same arguments, the same answers to the sandbox's own needs, the bundles from source, and a widget rendered the same.
+/// The Nova engine (packages/nova-engine) behind `QuickJSContext`: its host functions,
+/// its answers to the sandbox's own needs, the bundles from source, and a widget rendered by it.
 /// A build of the library that does not enforce all three limits (interrupt, memory, stack) is refused.
 final class NovaEngineTests: QuickJSTestCase {
     private func context(_ backend: QuickJSBackend, memory: Int = 16 << 20) throws -> QuickJSContext {
@@ -34,46 +34,59 @@ final class NovaEngineTests: QuickJSTestCase {
         XCTAssertNil(js.nativeContext)
     }
 
-    private static let scripts = [
-        "[1, 2, 3].map((x) => x * 2).join('-')",
-        "6 * 7", "0.1 + 0.2", "-0", "1 / 3", "1e21", "NaN", "({})", "undefined", "null", "true", "12345678901234567890n",
-        "'a\\u0000b\\u00e9\\ud83c\\udf89'", "''", "'x'.repeat(100000).length",
-        "throw new RangeError('r')", "throw 'plain'", "throw {name: 'N', message: 'm'}",
-        "JSON.stringify({a: [1, {b: null, c: 'x\\u2028y'}], n: 1e21, e: -0})",
-        "[3, 1, 10, 2].sort().join() + [3, 1, 10, 2].sort((a, b) => a - b).join()",
-        "Array.from(new Uint8Array(new Float64Array([1.5, -0]).buffer)).join()",
-        "new Date(Date.UTC(2026, 10, 12, 22, 21, 5, 123)).toISOString()",
-        "(123.456).toFixed(2) + (255).toString(16) + parseFloat('3.14e-2x')",
-        "var log = []; Promise.resolve(1).then((v) => log.push('a' + v)); Promise.reject(new Error('x')).catch((e) => log.push(e.message)); 'sync'",
-        "log.join()",
-        "function* g(n) { for (let i = 0; i < n; i++) yield i * i; } [...g(5)].join()",
-        "class A { #p = 1; get p() { return this.#p; } } new A().p",
-        "typeof Atomics + typeof WeakRef + typeof globalThis.os + typeof print",
-        "[] + {}", "2 ** 53 + 2", "Math.sqrt(2) + Math.floor(-1.5) + Math.abs(-3) + Math.max(1, 2) + Math.round(2.5)",
+    /// Scripts with the first line of quickjs-ng 0.17's answer, recorded before that engine left this package.
+    private static let answers: [(script: String, expected: String)] = [
+        ("[1, 2, 3].map((x) => x * 2).join('-')", "string:2-4-6"),
+        ("6 * 7", "number:42.0"),
+        ("0.1 + 0.2", "number:0.30000000000000004"),
+        ("-0", "number:-0.0"),
+        ("1 / 3", "number:0.3333333333333333"),
+        ("1e21", "number:1e+21"),
+        ("NaN", "number:nan"),
+        ("({})", "undefined"),
+        ("undefined", "undefined"),
+        ("null", "undefined"),
+        ("true", "undefined"),
+        ("12345678901234567890n", "undefined"),
+        ("'a\\u0000b\\u00e9\\ud83c\\udf89'", "string:a\0bé🎉"),
+        ("''", "string:"),
+        ("'x'.repeat(100000).length", "number:100000.0"),
+        ("throw new RangeError('r')", "threw:RangeError: r"),
+        ("throw 'plain'", "threw:plain"),
+        ("throw {name: 'N', message: 'm'}", "threw:N: m"),
+        ("JSON.stringify({a: [1, {b: null, c: 'x\\u2028y'}], n: 1e21, e: -0})", "string:{\"a\":[1,{\"b\":null,\"c\":\"x\u{2028}y\"}],\"n\":1e+21,\"e\":0}"),
+        ("[3, 1, 10, 2].sort().join() + [3, 1, 10, 2].sort((a, b) => a - b).join()", "string:1,10,2,31,2,3,10"),
+        ("Array.from(new Uint8Array(new Float64Array([1.5, -0]).buffer)).join()", "string:0,0,0,0,0,0,248,63,0,0,0,0,0,0,0,128"),
+        ("new Date(Date.UTC(2026, 10, 12, 22, 21, 5, 123)).toISOString()", "string:2026-11-12T22:21:05.123Z"),
+        ("(123.456).toFixed(2) + (255).toString(16) + parseFloat('3.14e-2x')", "string:123.46ff0.0314"),
+        ("var log = []; Promise.resolve(1).then((v) => log.push('a' + v)); Promise.reject(new Error('x')).catch((e) => log.push(e.message)); 'sync'", "string:sync"),
+        ("log.join()", "string:a1,x"),
+        ("function* g(n) { for (let i = 0; i < n; i++) yield i * i; } [...g(5)].join()", "string:0,1,4,9,16"),
+        ("class A { #p = 1; get p() { return this.#p; } } new A().p", "number:1.0"),
+        ("typeof Atomics + typeof WeakRef + typeof globalThis.os + typeof print", "string:objectfunctionundefinedundefined"),
+        ("[] + {}", "string:[object Object]"),
+        ("2 ** 53 + 2", "number:9.007199254740994e+15"),
+        ("Math.sqrt(2) + Math.floor(-1.5) + Math.abs(-3) + Math.max(1, 2) + Math.round(2.5)", "number:7.414213562373095"),
     ]
 
-    /// Differences in the engine itself (the compatibility track of nova-safe), not in how it is embedded: each one is
-    /// expected to fail until Nova is fixed, and the test says when one starts to pass.
-    private static let engineDifferences = [
-        "typeof Atomics + typeof WeakRef + typeof globalThis.os + typeof print": "by design: the widget build has no Atomics or SharedArrayBuffer",
-    ]
+    /// By design: the widget build has no Atomics or SharedArrayBuffer.
+    private static let engineDifferences = ["typeof Atomics + typeof WeakRef + typeof globalThis.os + typeof print"]
 
     /// An exception's first line: QuickJS adds the stack after it, Nova has none.
     private func firstLine(_ answer: String) -> String {
         answer.hasPrefix("threw:") ? String(answer.prefix(while: { $0 != "\n" })) : answer
     }
 
-    func testSameAnswersAsTheNativeEngine() throws {
-        let native = try context(.native), nova = try context(.nova)
-        for script in Self.scripts {
-            let (expected, actual) = (firstLine(answer(native, script)), firstLine(answer(nova, script)))
-            if let why = Self.engineDifferences[script] {
-                XCTExpectFailure("Nova: \(why)") { XCTAssertEqual(actual, expected, script) }
+    func testScriptsAnswerAsRecorded() throws {
+        let js = try context(.nova)
+        for (script, expected) in Self.answers {
+            let actual = firstLine(answer(js, script))
+            if Self.engineDifferences.contains(script) {
+                XCTExpectFailure("no Atomics by design") { XCTAssertEqual(actual, expected, script) }
             } else {
                 XCTAssertEqual(actual, expected, script)
             }
         }
-        XCTAssertEqual(nova.hasPendingJob, native.hasPendingJob)
     }
 
     func testSyntaxErrorsAndMissingFunctions() throws {
@@ -105,66 +118,59 @@ final class NovaEngineTests: QuickJSTestCase {
         XCTAssertEqual(try js.call("f").string, "second")
     }
 
-    func testHostFunctionsSeeWhatTheNativeEngineGivesThem() throws {
-        var seen: [QuickJSBackend: [[String]]] = [:]
-        var answers: [QuickJSBackend: String] = [:]
-        for backend in [QuickJSBackend.native, .nova] {
-            let js = try context(backend)
-            js.registerFunction("__h") { args in
-                seen[backend, default: []].append(args)
-                switch args.first {
-                case "null": return .null
-                case "number": return .number(-1.25)
-                case "string": return .string("caf\u{e9} \u{1F389}")
-                case "nul": return .string("cut\u{0}here")
-                case "empty": return .string("")
-                case "bytes": return .arrayBuffer(Data([1, 2, 3, 0, 255]))
-                case "nobytes": return .arrayBuffer(Data())
-                case "big": return .string(String(repeating: "\u{4E2D}", count: 200_000))
-                default: return .undefined
-                }
+    func testHostFunctionsSeeTheirArgumentsAsRecorded() throws {
+        var seen: [[String]] = []
+        let js = try context(.nova)
+        js.registerFunction("__h") { args in
+            seen.append(args)
+            switch args.first {
+            case "null": return .null
+            case "number": return .number(-1.25)
+            case "string": return .string("caf\u{e9} \u{1F389}")
+            case "nul": return .string("cut\u{0}here")
+            case "empty": return .string("")
+            case "bytes": return .arrayBuffer(Data([1, 2, 3, 0, 255]))
+            case "nobytes": return .arrayBuffer(Data())
+            case "big": return .string(String(repeating: "\u{4E2D}", count: 200_000))
+            default: return .undefined
             }
-            answers[backend] = answer(js, """
-                var out = [];
-                out.push(String(__h('x', 'two', 'three')), String(__h('null')), __h('number'), __h('string'), __h('nul'), __h('empty') === '', \
-                Array.from(new Uint8Array(__h('bytes'))).join(), __h('nobytes').byteLength, __h('big').length);
-                __h(1, 1.5, -0, 1e21, NaN, Infinity, 123456789012345, 1e15);
-                __h('a\\u0000b', {}, null, undefined, [1], true, function () {});
-                __h();
-                __h('\\ud83d lone', '\\u00e9');
-                out.join('|')
-                """)
         }
-        XCTAssertEqual(answers[.nova], answers[.native])
-        XCTAssertEqual(answers[.nova], "string:undefined|null|-1.25|caf\u{e9} \u{1F389}|cut|true|1,2,3,0,255|0|200000")
-        XCTAssertEqual(seen[.nova], seen[.native])
+        let answers = answer(js, """
+            var out = [];
+            out.push(String(__h('x', 'two', 'three')), String(__h('null')), __h('number'), __h('string'), __h('nul'), __h('empty') === '', \
+            Array.from(new Uint8Array(__h('bytes'))).join(), __h('nobytes').byteLength, __h('big').length);
+            __h(1, 1.5, -0, 1e21, NaN, Infinity, 123456789012345, 1e15);
+            __h('a\\u0000b', {}, null, undefined, [1], true, function () {});
+            __h();
+            __h('\\ud83d lone', '\\u00e9');
+            out.join('|')
+            """)
+        XCTAssertEqual(answers, "string:undefined|null|-1.25|caf\u{e9} \u{1F389}|cut|true|1,2,3,0,255|0|200000")
+        XCTAssertEqual(seen, [["x", "two", "three"], ["null"], ["number"], ["string"], ["nul"], ["empty"], ["bytes"], ["nobytes"], ["big"], ["1", "1.5", "0", "1e+21", "nan", "inf", "123456789012345", "1000000000000000.0"], ["a", "", "", "", "", "", ""], [], ["\u{FFFD}\u{FFFD}\u{FFFD} lone", "é"]])
     }
 
     func testWordsAndOpsFunctions() throws {
-        var seen: [QuickJSBackend: [String]] = [:]
-        for backend in [QuickJSBackend.native, .nova] {
-            let js = try context(backend)
-            js.registerWordsFunction("__w") { number, words, text in
-                seen[backend, default: []].append("w \(number) \(Array(words)) \(text.unicodeScalars.map { $0.value })")
-            }
-            js.registerOpsFunction("__o") { words, strings in
-                seen[backend, default: []].append("o \(Array(words)) \(Array(strings))")
-            }
-            _ = answer(js, """
-                __w(3, new Float64Array([1.5, -2, 1e300]), 'a\\u0000\\u00e9');
-                __w(4, new Float64Array(0), '');
-                __w(5, new Int32Array(2), 'wrong array type');
-                __w('5', new Float64Array(1), 'wrong first argument');
-                __w(6, new Float64Array(new ArrayBuffer(32), 8, 2), 'a view');
-                __o(new Int32Array([7, 2, -1, 2147483647]), 'str\\u0000ings');
-                __o(new Int32Array(new ArrayBuffer(16), 4, 2), '');
-                __o(new Float64Array(1), 'wrong array type');
-                __o(new Int32Array(1), 5);
-                0
-                """)
+        var seen: [String] = []
+        let js = try context(.nova)
+        js.registerWordsFunction("__w") { number, words, text in
+            seen.append("w \(number) \(Array(words)) \(text.unicodeScalars.map { $0.value })")
         }
-        XCTAssertEqual(seen[.nova], seen[.native])
-        XCTAssertEqual(seen[.nova]?.count, 5)
+        js.registerOpsFunction("__o") { words, strings in
+            seen.append("o \(Array(words)) \(Array(strings))")
+        }
+        _ = answer(js, """
+            __w(3, new Float64Array([1.5, -2, 1e300]), 'a\\u0000\\u00e9');
+            __w(4, new Float64Array(0), '');
+            __w(5, new Int32Array(2), 'wrong array type');
+            __w('5', new Float64Array(1), 'wrong first argument');
+            __w(6, new Float64Array(new ArrayBuffer(32), 8, 2), 'a view');
+            __o(new Int32Array([7, 2, -1, 2147483647]), 'str\\u0000ings');
+            __o(new Int32Array(new ArrayBuffer(16), 4, 2), '');
+            __o(new Float64Array(1), 'wrong array type');
+            __o(new Int32Array(1), 5);
+            0
+            """)
+        XCTAssertEqual(seen, ["w 3.0 [1.5, -2.0, 1e+300] [97, 0, 233]", "w 4.0 [] []", "w 6.0 [0.0, 0.0] [97, 32, 118, 105, 101, 119]", "o [7, 2, -1, 2147483647] [115, 116, 114, 0, 105, 110, 103, 115]", "o [0, 0] []"])
     }
 
     func testPromiseJobErrorsAreReported() throws {
@@ -286,20 +292,17 @@ final class NovaEngineTests: QuickJSTestCase {
     }
 
     func testLocalTimeIsTheSystemTimeZone() throws {
-        let native = try context(.native), nova = try context(.nova)
-        for script in [
-            "new Date(2026, 0, 15, 12).getTimezoneOffset() + '|' + new Date(2026, 6, 15, 12).getTimezoneOffset()",
-            "new Date(Date.UTC(2026, 10, 14, 1, 2, 3)).getHours() + ':' + new Date(Date.UTC(2026, 10, 14, 1, 2, 3)).getMinutes()",
-            "new Date(2026, 2, 29, 2, 30).getTime()",
-            "new Date(2026, 9, 25, 2, 30).getTime()",
-            "String(new Date(Date.UTC(2026, 0, 2, 3, 4, 5)))",
-            "new Date(Date.UTC(2026, 6, 2, 3, 4, 5)).toTimeString()",
-        ] {
-            XCTAssertEqual(answer(nova, script), answer(native, script), script)
+        let js = try context(.nova)
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .current
+        for (month, day, hour, minute) in [(1, 15, 12, 0), (7, 15, 12, 0), (3, 29, 12, 30), (10, 25, 12, 30)] {
+            let date = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: month, day: day, hour: hour, minute: minute)))
+            XCTAssertEqual(answer(js, "new Date(2026, \(month - 1), \(day), \(hour), \(minute)).getTime()"), "number:\(date.timeIntervalSince1970 * 1000)")
+            XCTAssertEqual(answer(js, "new Date(2026, \(month - 1), \(day), \(hour), \(minute)).getTimezoneOffset()"), "number:\(-Double(calendar.timeZone.secondsFromGMT(for: date)) / 60 + 0)")
         }
     }
 
-    func testLimitsStopANovaWidgetLikeANativeOne() throws {
+    func testLimitsStopAWidget() throws {
         try XCTSkipUnless(QuickJSBackend.isNovaAvailable)
         let spin = try run("<p>x</p><script>for (;;) { try { for (;;) {} } catch (e) {} }</script>", engine: .nova).0
         XCTAssertTrue(spin.dead?.hasPrefix("CPU limit exceeded") == true, String(describing: spin.dead))
@@ -322,10 +325,6 @@ final class NovaEngineTests: QuickJSTestCase {
     }
 
     // MARK: the engine and the host on Nova
-
-    private func parsed(_ messages: [String]) -> NSArray {
-        messages.map { (try? JSONSerialization.jsonObject(with: Data($0.utf8))) ?? $0 } as NSArray
-    }
 
     private func run(_ html: String, engine: QuickJSBackend, features: Set<String> = [], pools: Bool = false) throws -> (WidgetDiagnostics, [String]) {
         let renderer = RecordingRenderer()
@@ -353,20 +352,40 @@ final class NovaEngineTests: QuickJSTestCase {
         </script>
         """
 
-    func testAWidgetOnNovaRendersWhatTheNativeEngineRenders() throws {
+    func testAWidgetRendersOnNova() throws {
         try XCTSkipUnless(QuickJSBackend.isNovaAvailable)
         for features in [Set<String>(), ["binaryOps", "canvasWords"]] {
-            let (native, nativeMessages) = try run(Self.widget, engine: .native, features: features)
             let (nova, novaMessages) = try run(Self.widget, engine: .nova, features: features)
             XCTAssertNil(nova.dead)
             XCTAssertTrue(nova.rendered)
-            XCTAssertEqual(parsed(novaMessages), parsed(nativeMessages), "features \(features.sorted())")
+            XCTAssertGreaterThan(novaMessages.count, 4)
+            XCTAssertTrue(novaMessages.joined().contains("data-late"))
             XCTAssertTrue(novaMessages.joined().contains("sum 6 {\\\"ok\\\":true}"), "features \(features.sorted())")
             XCTAssertTrue(nova.diags["engine"]?.details.first?.hasPrefix("nova_embed ") == true, String(describing: nova.diags["engine"]))
-            XCTAssertNil(native.diags["engine"])
             XCTAssertTrue(nova.diags["boot"]?.details.first?.contains("(compiled once") == true, String(describing: nova.diags["boot"]))
             XCTAssertNil(nova.diags["bytecode"], "no fallback diag: Nova never tries the .qbc")
         }
+    }
+
+    /// An engine this process has not registered never becomes another one: the widget stops.
+    func testAnEngineThatIsNotRegisteredFailsClosed() throws {
+        XCTAssertFalse(QuickJSBackend.isNativeAvailable || QuickJSBackend.isBoxedAvailable)
+        for backend in [QuickJSBackend.native, .boxed] {
+            let js = QuickJSContext(memoryLimitBytes: 8 << 20, backend: backend)
+            let reason = try XCTUnwrap(js.unavailableReason)
+            XCTAssertTrue(reason.hasSuffix("is not part of this build"), reason)
+            XCTAssertThrowsError(try js.evaluate("1", filename: "t.js")) { XCTAssertEqual("\($0)", "engine fault: \(reason)") }
+            XCTAssertThrowsError(try js.call("f"))
+            XCTAssertFalse(js.captureGlobalFunction("f"))
+            let (diagnostics, messages) = try run("<p>never</p><script>document.body.textContent = 'ran';</script>", engine: backend)
+            XCTAssertEqual(diagnostics.dead, "Engine fault: \(reason)")
+            XCTAssertFalse(messages.joined().contains("ran") || messages.joined().contains("never"))
+        }
+    }
+
+    func testNovaIsTheDefault() {
+        XCTAssertTrue(QuickJSBackend.isNovaAvailable, "the package links Nova on macOS")
+        XCTAssertEqual([QuickJSBackend.default, .validatorDefault, WidgetHost.Options().engine, SandboxEngine().backend, EnginePool.shared.backend], Array(repeating: .nova, count: 5))
     }
 
     func testTheValidatorRunsOnNova() throws {

@@ -120,8 +120,8 @@ public final class Widget3DChannel: WidgetSideChannel {
         guard backend.isAvailable, let adapter = backend.adapterSource else {
             return
         }
-        // `__tw3d` hands typed arrays over in place, which only the native engine does (WidgetSandboxQuickJS); the
-        // boxed engine lets no engine pointer out and Nova copies.
+        // `__tw3d` hands typed arrays over in place, which only native QuickJS did; Nova copies, so in this
+        // package the channel installs nothing.
         lock.lock()
         if destroyed {
             lock.unlock()

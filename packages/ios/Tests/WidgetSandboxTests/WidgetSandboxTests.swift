@@ -308,7 +308,7 @@ final class QuickJSContextTests: QuickJSTestCase {
         var depthOnCreator = 0.0
         let made = expectation(description: "created on another thread")
         let t = Thread {
-            js = QuickJSContext(memoryLimitBytes: 16 << 20, backend: .native)
+            js = QuickJSContext(memoryLimitBytes: 16 << 20, backend: .nova)
             depthOnCreator = (try? js!.evaluate(probe, filename: "t.js"))?.number ?? -1
             made.fulfill()
         }
@@ -330,7 +330,7 @@ final class QuickJSContextTests: QuickJSTestCase {
     func testPinnedThreadGivesDeepRecursion() {
         let t = JSThread(name: "test.js")
         let depth: Double = t.sync {
-            let js = QuickJSContext(memoryLimitBytes: 16 << 20, maxStackBytes: JSThread.jsStackLimit, backend: .native)
+            let js = QuickJSContext(memoryLimitBytes: 16 << 20, maxStackBytes: JSThread.jsStackLimit, backend: .nova)
             let probe = "(function(){ var n = 0; function r(){ n++; r(); } try { r(); } catch (e) { if (!(e instanceof RangeError)) throw e; } return n; })()"
             return (try? js.evaluate(probe, filename: "t.js"))?.number ?? -1
         }
@@ -410,50 +410,5 @@ final class TrustedValidatorTests: QuickJSTestCase {
         XCTAssertTrue(diags.contains { $0.hasPrefix("url-blocked") || $0.hasPrefix("css-dropped") }, "\(diags)")
         XCTAssertFalse(out.contains("\"css\",\"id\":6,\"text\":\"@import"), out)
         XCTAssertEqual(v.nodeCount, 4)
-    }
-}
-
-
-/// Precompiled bundles (`.qbc`, built by `pnpm build:ios` next to each `.js`).
-final class BytecodeTests: QuickJSTestCase {
-    func testRoundTripAndStaleBlobRefused() throws {
-        let js = QuickJSContext(memoryLimitBytes: 16 << 20, backend: .native)
-        let blob = try js.compileBytecode("globalThis.answer = 6 * 7;", filename: "t.js")
-        XCTAssertGreaterThan(blob.count, 24)
-        try js.evaluateBytecode(blob, source: "globalThis.answer = 6 * 7;")
-        XCTAssertEqual(try js.evaluate("answer", filename: "t.js").number, 42)
-        XCTAssertThrowsError(try js.evaluateBytecode(blob, source: "globalThis.answer = 6 * 8;")) { XCTAssertTrue("\($0)".contains("different source"), "\($0)") }
-        var bad = blob
-        bad[0] = 0x58
-        XCTAssertThrowsError(try js.evaluateBytecode(bad, source: "globalThis.answer = 6 * 7;"))
-        XCTAssertThrowsError(try js.evaluateBytecode(Data(), source: ""))
-    }
-
-    /// The shipped blobs load against the .js next to them (a stale pair fails here, not on a device);
-    /// a CDN script is an external script like any other (profile 1 bundles no libraries). The blobs are QuickJS
-    /// bytecode: both engines here are native whatever the defaults (Nova runs the bundles from source).
-    func testShippedBytecodeIsUsedAndNoLibraryIsBundled() throws {
-        let validatorDefault = QuickJSBackend.validatorDefault
-        QuickJSBackend.validatorDefault = .native
-        defer { QuickJSBackend.validatorDefault = validatorDefault }
-        let r = SandboxResources.shared
-        XCTAssertNotNil(r.sandboxBytecode, "pnpm build:ios ships sandbox-bundle.qbc")
-        XCTAssertNotNil(r.validatorBytecode, "pnpm build:ios ships validator-bundle.qbc")
-        let d = RecordingDelegate()
-        var config = SandboxConfig(innerWidth: 400, innerHeight: 300, devicePixelRatio: 2, theme: "light")
-        config.cpuLimitMs = 2000
-        let engine = SandboxEngine(html: "<canvas id=\"c\"></canvas><script src=\"https://cdn.jsdelivr.net/npm/chart.js\"></script><script>console.log(typeof Chart);</script>", config: config, backend: .native)
-        engine.delegate = d
-        engine.start()
-        wait(for: [d.loaded], timeout: 20)
-        engine.queue.sync {}
-        XCTAssertNil(d.died)
-        XCTAssertTrue(d.diags.contains { $0.0 == "boot" && $0.1.contains("(bytecode)") }, "\(d.diags)")
-        XCTAssertTrue(d.diags.contains { $0.0 == "script-skipped" && $0.1.contains("chart.js") }, "\(d.diags)")
-        XCTAssertFalse(d.diags.contains { $0.0 == "bytecode" }, "fell back to source: \(d.diags)")
-        XCTAssertTrue(d.logs.contains { $0.1 == "undefined" }, "\(d.logs)")
-        var vdiags: [(String, String)] = []
-        _ = try TrustedValidator(theme: "light") { vdiags.append(($0, $1)) }
-        XCTAssertFalse(vdiags.contains { $0.0 == "bytecode" }, "validator fell back to source: \(vdiags)")
     }
 }

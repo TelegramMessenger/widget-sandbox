@@ -10,9 +10,19 @@ final class MappedArgumentsGCTests: QuickJSTestCase {
         for(let i=0;i<300;i++){f({i});f({i},{j:i});}
         keep
         """
-        let js = QuickJSContext(memoryLimitBytes: 256 << 20, maxStackBytes: JSThread.jsStackLimit, backend: .native)
+        let js = QuickJSContext(memoryLimitBytes: 256 << 20, maxStackBytes: JSThread.jsStackLimit, backend: .nova)
         let result = try JSThread(name: "mapped-arguments").sync { Result { try js.evaluate(source, filename: "mapped.js") } }.get()
         XCTAssertEqual(result.number, 1_200_000)
         JSThread(name: "mapped-arguments-gc").sync { js.collectGarbage() }
+    }
+
+    /// The DOM wrappers read `arguments` only in strict mode (no mapped arguments object; quickjs-ng#1400).
+    func testSandboxShimWrappersDoNotUseMappedArguments() throws {
+        let source = SandboxResources.shared.sandboxBundle
+        let strict = try NSRegularExpression(pattern: #"function\(\w+,\w+\)\{"use strict";let \w+=arguments\.length"#)
+        let sloppy = try NSRegularExpression(pattern: #"function\(\w+,\w+\)\{let \w+=arguments\.length"#)
+        let range = NSRange(source.startIndex..., in: source)
+        XCTAssertNotNil(strict.firstMatch(in: source, range: range))
+        XCTAssertNil(sloppy.firstMatch(in: source, range: range))
     }
 }

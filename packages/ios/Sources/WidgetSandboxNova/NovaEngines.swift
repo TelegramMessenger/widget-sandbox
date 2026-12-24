@@ -1,4 +1,4 @@
-// Registers Nova with WidgetSandbox (QuickJSEngineRegistry), as WidgetSandboxQuickJS registers QuickJS: WidgetSandbox
+// Registers Nova with WidgetSandbox (QuickJSEngineRegistry): WidgetSandbox
 // links no engine, so a process that does not link this target and call `registerNovaEngine()` (or
 // `QuickJSBackend.useNovaEverywhere()`) has no Nova and every `.nova` context fails closed. Telegram for macOS links it
 // only in its widget service, where widgets and the trusted validator run; the app process runs no JavaScript.

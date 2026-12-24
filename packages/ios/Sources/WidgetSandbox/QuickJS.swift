@@ -1,5 +1,5 @@
-// What every engine behind `QuickJSContext` (QuickJSContext.swift) returns and throws. The native QuickJS engine
-// that used to live here is in the WidgetSandboxQuickJS target (NativeQuickJS.swift), which WidgetSandbox does not link.
+// What every engine behind `QuickJSContext` (QuickJSContext.swift) returns and throws. The package builds no
+// QuickJS; Nova (WidgetSandboxNova) is its engine.
 
 import Foundation
 

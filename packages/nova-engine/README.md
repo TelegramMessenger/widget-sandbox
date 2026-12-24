@@ -19,8 +19,7 @@ Only this README is committed. The build writes, next to it (all three are in `.
 
 The package needs it: until it is built, SwiftPM stops with "local binary target 'NovaEngineFFI' … does not contain
 a binary artifact". On the macOS integration branch (`macos/nova-only`) the WidgetSandbox library always links Nova
-and no QuickJS: quickjs-ng and its box are in the WidgetSandboxQuickJS target, which the tests and tools link to
-compare the engines (`Package.swift`), so there is no build without Nova.
+and no QuickJS, so there is no build without Nova.
 
 ## How it is built
 
@@ -80,11 +79,9 @@ It sets `QuickJSBackend.default` (every widget engine of the process), `EnginePo
 `QuickJSBackend.validatorDefault` (the trusted validator, which runs our own code), and exists only in builds that
 link Nova, so such a client does not compile without it.
 
-A DEBUG build reads `WIDGET_SANDBOX_ENGINE` and `WIDGET_SANDBOX_VALIDATOR_ENGINE` (`native`, `boxed`, `nova`) from the
-environment. With the library here the test suite runs on Nova:
+A DEBUG build reads `WIDGET_SANDBOX_ENGINE` and `WIDGET_SANDBOX_VALIDATOR_ENGINE` from the environment; `native` and `boxed`
+fail closed here. The test suite runs on Nova:
 
 ```bash
 swift test                                                                    # on Nova
-WIDGET_SANDBOX_ENGINE=native WIDGET_SANDBOX_VALIDATOR_ENGINE=native swift test   # on QuickJS
-WIDGET_SANDBOX_NOVA_DIFFERENTIAL=1 swift test --filter NovaEngineDifferentialTests      # opt-in; =full for every corpus
 ```

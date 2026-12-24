@@ -2357,6 +2357,9 @@ fill keeps the old rule (the colour the widget's area shows most).
 
 ## QuickJS in a wasm2c box (2026-11-13)
 
+Withdrawn on the macOS branch on 2026-12-24: widgets run on Nova there, nothing used the box, and `packages/quickjs-box`
+is deleted. The text below is the record.
+
 The engine is C, and nobody sends us advisories for our fork. v0.6.1 to v0.6.4 were four engine releases in a week,
 each for memory bugs a widget's plain JavaScript could reach below the validator and the sandbox (a use-after-free in
 RegExp deletion, two more in `FinalizationRegistry` and `Map`, out-of-bounds reads, parser accesses at index -1). Bumping

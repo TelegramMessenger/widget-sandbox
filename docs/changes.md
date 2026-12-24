@@ -5,6 +5,15 @@ nothing until the host lists them; "default" items apply to every host.
 
 ## Unreleased
 
+### No QuickJS in the Swift package (macOS branch)
+
+- The products and targets `WidgetSandboxQuickJS`, `CQuickJS` and `CQuickJSBox`, `packages/quickjs-box` and the Swift
+  package's `.qbc` are gone, with the tests that compared the engines. Nova is the only engine.
+- `QuickJSBackend.native` and `.boxed` keep their names, which go over the wire, and fail closed
+  (`Engine fault: ... is not part of this build`).
+- The sources in `packages/ios/Sources/CQuickJS` stay: Android, desktop, the web wasm and `qjsc` compile them.
+- The debug-only 3D side channel needs typed arrays in place, which Nova does not give, so it installs nothing.
+
 ### One limit per task, idle tasks a remote client never hears of (Swift glue and the shim)
 
 - **A task's scripts share one limit.** Each inline script keeps its own 500 ms slice, but one task stops within 2 s
