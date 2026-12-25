@@ -59,7 +59,7 @@ public final class WidgetShellPool {
             if Thread.isMainThread || CACurrentMediaTime() >= deadline {
                 return nil
             }
-            usleep(500)
+            Thread.sleep(forTimeInterval: 0.0005)
         }
     }
 

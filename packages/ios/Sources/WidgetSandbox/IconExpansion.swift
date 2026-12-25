@@ -267,7 +267,7 @@ final class IconExpansion {
             var copied = 0
             var from = 0
             while from + width <= b.count, !budget.spent {
-                guard let hit = marker.withUnsafeBufferPointer({ memmem(base + from, b.count - from, $0.baseAddress!, $0.count) }) else { break }
+                guard let hit = marker.withUnsafeBufferPointer({ findBytes(base + from, b.count - from, $0.baseAddress!, $0.count) }) else { break }
                 let at = base.distance(to: hit.assumingMemoryBound(to: UInt8.self))
                 from = at + 1
                 guard at + width <= b.count, let index = Self.index(b, at + marker.count), index < urls.count else { continue }

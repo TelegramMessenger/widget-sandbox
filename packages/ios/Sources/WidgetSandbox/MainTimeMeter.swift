@@ -2,6 +2,9 @@ import Foundation
 #if canImport(QuartzCore)
 import QuartzCore
 #endif
+#if os(Windows)
+import WinSDK
+#endif
 
 /// Main-thread CPU time spent on behalf of one widget (its renderer, engine and validator output). Every block a widget
 /// runs on the main thread goes through `measure`, which charges the main thread's own CPU time for the block (so a
@@ -65,13 +68,20 @@ public final class MainTimeMeter {
         #if canImport(Darwin)
         return TimeInterval(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)) / 1_000_000_000
         #elseif os(Windows)
-        return CACurrentMediaTime()
+        // The processor time of this thread (kernel and user, in 100 ns), not the wall clock: a stalled thread costs nothing, as elsewhere.
+        var created = FILETIME(), exited = FILETIME(), kernel = FILETIME(), user = FILETIME()
+        guard GetThreadTimes(GetCurrentThread(), &created, &exited, &kernel, &user) else { return CACurrentMediaTime() }
+        return TimeInterval(windowsTicks(kernel) + windowsTicks(user)) / 10_000_000
         #else
         var time = timespec()
         clock_gettime(CLOCK_THREAD_CPUTIME_ID, &time)
         return TimeInterval(time.tv_sec) + TimeInterval(time.tv_nsec) / 1_000_000_000
         #endif
     }
+
+    #if os(Windows)
+    private static func windowsTicks(_ time: FILETIME) -> UInt64 { UInt64(time.dwHighDateTime) << 32 | UInt64(time.dwLowDateTime) }
+    #endif
 
     /// Runs `body` on the main thread now and charges its main-thread CPU time to this widget.
     public func measure(_ body: () -> Void) {

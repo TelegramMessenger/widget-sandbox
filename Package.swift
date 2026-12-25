@@ -55,6 +55,8 @@ let package = Package(
             dependencies: ["WidgetSandbox", "WidgetSandboxResources"] + novaDependencies,
             path: "packages/ios/Sources/WidgetSandboxNova"
         ),
+        // What every system has to do the same, without an engine: runs where Nova is not built, such as Windows.
+        .testTarget(name: "WidgetSandboxPlatformTests", dependencies: ["WidgetSandbox"], path: "packages/ios/Tests/WidgetSandboxPlatformTests"),
         .testTarget(
             name: "WidgetSandboxTests",
             dependencies: ["WidgetSandbox", "WidgetSandboxNova"],
@@ -63,6 +65,11 @@ let package = Package(
         ),
     ]
 )
+
+#if os(Windows)
+// The engine tests need Nova, which is not built there yet.
+package.targets.removeAll { $0.name == "WidgetSandboxTests" }
+#endif
 
 if optimizesDebug {
     for target in package.targets where target.type == .regular {

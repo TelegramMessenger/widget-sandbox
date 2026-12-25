@@ -329,7 +329,7 @@ struct MixedStyleBatch {
     private static func containsStyleOp(_ b: UnsafeBufferPointer<UInt8>) -> Bool {
         let needle: StaticString = "{\"op\":\"style\",\"id\":"
         guard let base = b.baseAddress else { return false }
-        return memmem(base, b.count, needle.utf8Start, needle.utf8CodeUnitCount) != nil
+        return findBytes(base, b.count, needle.utf8Start, needle.utf8CodeUnitCount) != nil
     }
 
     func patch(_ output: String) -> String? {
