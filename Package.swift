@@ -10,6 +10,18 @@ import PackageDescription
 let localCheckout = !#filePath.contains("/checkouts/")
 let optimizesDebug = localCheckout && Context.environment["WIDGET_SANDBOX_DEBUG_UNOPTIMIZED"] == nil
 
+// Nova, a JavaScript engine in Rust without `unsafe`, as a static library behind a small C interface, macOS only. Its
+// xcframework is built, not committed (packages/nova-engine/README.md: Telegram for macOS builds it from its nova
+// submodule, anyone else with nova-safe's build script); until it is there, SwiftPM names the missing file. Other
+// systems leave the target out: SwiftPM looks for the file even when nothing depends on it.
+#if os(macOS)
+let nova: [Target] = [.binaryTarget(name: "NovaEngineFFI", path: "packages/nova-engine/NovaEngineFFI.xcframework")]
+let novaDependencies: [Target.Dependency] = [.target(name: "NovaEngineFFI", condition: .when(platforms: [.macOS]))]
+#else
+let nova: [Target] = []
+let novaDependencies: [Target.Dependency] = []
+#endif
+
 let package = Package(
     name: "WidgetSandbox",
     platforms: [.iOS(.v16), .macOS(.v10_13)],
@@ -19,17 +31,12 @@ let package = Package(
         .library(name: "WidgetSandboxNova", targets: ["WidgetSandboxNova"]),
         .library(name: "WidgetSandboxResources", targets: ["WidgetSandboxResources"]),
     ],
-    targets: [
+    targets: nova + [
         // Typed host -> renderer ops for in-process native renderers; no dependencies.
         .target(
             name: "WidgetSandboxProtocol",
             path: "packages/ios/Sources/WidgetSandboxProtocol"
         ),
-        // Nova, a JavaScript engine in Rust without `unsafe`, as a static library behind a small C interface, macOS
-        // only. Its xcframework is built, not committed (packages/nova-engine/README.md: Telegram for macOS builds it
-        // from its nova submodule, anyone else with nova-safe's build script); until it is there, SwiftPM names the
-        // missing file.
-        .binaryTarget(name: "NovaEngineFFI", path: "packages/nova-engine/NovaEngineFFI.xcframework"),
         .target(
             name: "WidgetSandbox",
             dependencies: ["WidgetSandboxProtocol"],
@@ -45,10 +52,7 @@ let package = Package(
         // Nova behind WidgetSandbox's engine interface; registers only when `registerNovaEngine()` is called.
         .target(
             name: "WidgetSandboxNova",
-            dependencies: [
-                "WidgetSandbox", "WidgetSandboxResources",
-                .target(name: "NovaEngineFFI", condition: .when(platforms: [.macOS])),
-            ],
+            dependencies: ["WidgetSandbox", "WidgetSandboxResources"] + novaDependencies,
             path: "packages/ios/Sources/WidgetSandboxNova"
         ),
         .testTarget(
