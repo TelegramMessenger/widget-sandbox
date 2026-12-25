@@ -1,6 +1,7 @@
 import Foundation
-import CoreGraphics
+#if canImport(QuartzCore)
 import QuartzCore
+#endif
 #if canImport(UIKit)
 import UIKit
 #elseif canImport(AppKit)
@@ -33,7 +34,7 @@ public final class WidgetShellPool {
         #if canImport(UIKit)
         renderer.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         container.clipsToBounds = true
-        #else
+        #elseif canImport(AppKit)
         renderer.view.autoresizingMask = [.width, .height]
         container.wantsLayer = true
         container.layer?.masksToBounds = true

@@ -1,6 +1,7 @@
 import Foundation
-import CoreGraphics
+#if canImport(QuartzCore)
 import QuartzCore
+#endif
 
 public struct WidgetFeedPolicy: Equatable {
     public var keepScreens: CGFloat = 3
@@ -19,7 +20,7 @@ public struct WidgetFeedPolicy: Equatable {
     public var prepareMargin: CGFloat = 0.5
     public var pressureLiveBudget = 12
     public var pressureKeepScreens: CGFloat = 2
-    public var pressureSeconds: CFTimeInterval = 30
+    public var pressureSeconds: TimeInterval = 30
     public init() {}
 }
 
@@ -207,7 +208,7 @@ public final class WidgetFeed {
     public static let shared = WidgetFeed()
 
     public var policy = WidgetFeedPolicy()
-    public var now: () -> CFTimeInterval = { CACurrentMediaTime() }
+    public var now: () -> TimeInterval = { CACurrentMediaTime() }
     public var schedule: ((@escaping () -> Void) -> Void)?
     public var delay: ((TimeInterval, @escaping () -> Void) -> Void)?
     public var followUpInterval: TimeInterval = 1.0 / 120
@@ -231,18 +232,22 @@ public final class WidgetFeed {
     private var visible: [Int: WeakSlot] = [:]
     private var scheduled = false
     private var followUp = false
-    private var motion: [ObjectIdentifier: (origin: CGFloat, time: CFTimeInterval, velocity: CGFloat)] = [:]
+    private var motion: [ObjectIdentifier: (origin: CGFloat, time: TimeInterval, velocity: CGFloat)] = [:]
     private var paused = Set<ObjectIdentifier>()
     private var resumeCheck = false
     public private(set) var pauses = 0
 
     public init() {}
 
+    #if canImport(Darwin)
     private var pressureSource: DispatchSourceMemoryPressure?
-    public private(set) var pressureUntil: CFTimeInterval = 0
+    #endif
+    public private(set) var pressureUntil: TimeInterval = 0
     public private(set) var pressureEvents = 0
 
+    /// Elsewhere than on Apple systems the client watches the system itself and calls `memoryPressure`.
     public func watchMemoryPressure() {
+        #if canImport(Darwin)
         guard pressureSource == nil else {
             return
         }
@@ -252,6 +257,7 @@ public final class WidgetFeed {
         }
         source.resume()
         pressureSource = source
+        #endif
     }
 
     public func memoryPressure(critical: Bool) {
@@ -399,11 +405,15 @@ public final class WidgetFeed {
     }
 
     private static func beforeCommit(_ block: @escaping () -> Void) {
+        #if canImport(Darwin)
         let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, false, 0) { _, _ in
             block()
         }
         CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
         CFRunLoopWakeUp(CFRunLoopGetMain())
+        #else
+        DispatchQueue.main.async(execute: block)
+        #endif
     }
 
     public func update() {
@@ -411,7 +421,7 @@ public final class WidgetFeed {
         let time = now()
         var bySlot: [Int: WidgetFeedSlot] = [:]
         var groups: [(key: ObjectIdentifier, viewport: CGRect, onScreen: Bool, velocity: CGFloat, entries: [WidgetFeedEntry])] = []
-        var nextMotion: [ObjectIdentifier: (origin: CGFloat, time: CFTimeInterval, velocity: CGFloat)] = [:]
+        var nextMotion: [ObjectIdentifier: (origin: CGFloat, time: TimeInterval, velocity: CGFloat)] = [:]
         var groupIndex: [ObjectIdentifier: Int] = [:]
         for (key, weak) in spaces {
             guard let space = weak.space else {
@@ -589,7 +599,7 @@ public final class WidgetFeed {
         }
     }
 
-    private func velocity(_ key: ObjectIdentifier, origin: CGFloat, time: CFTimeInterval, into next: inout [ObjectIdentifier: (origin: CGFloat, time: CFTimeInterval, velocity: CGFloat)]) -> CGFloat {
+    private func velocity(_ key: ObjectIdentifier, origin: CGFloat, time: TimeInterval, into next: inout [ObjectIdentifier: (origin: CGFloat, time: TimeInterval, velocity: CGFloat)]) -> CGFloat {
         guard let last = motion[key] else {
             next[key] = (origin, time, 0)
             return 0

@@ -52,4 +52,21 @@ extension NSWindow {
         view.frame = content.bounds
     }
 }
+#else
+/// Without a view toolkit the window only keeps its view on screen.
+final class TestWindow {
+    private var views: [PlatformView] = []
+
+    static func makeVisible() -> TestWindow { TestWindow() }
+
+    func attach(_ view: PlatformView) {
+        view.frame = CGRect(x: 0, y: 0, width: 400, height: 600)
+        view.isOnScreen = true
+        views.append(view)
+    }
+
+    func close() {
+        views.forEach { $0.isOnScreen = false }
+    }
+}
 #endif

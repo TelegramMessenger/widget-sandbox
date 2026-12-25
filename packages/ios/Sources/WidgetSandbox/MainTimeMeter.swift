@@ -1,5 +1,7 @@
 import Foundation
+#if canImport(QuartzCore)
 import QuartzCore
+#endif
 
 /// Main-thread CPU time spent on behalf of one widget (its renderer, engine and validator output). Every block a widget
 /// runs on the main thread goes through `measure`, which charges the main thread's own CPU time for the block (so a
@@ -17,25 +19,25 @@ import QuartzCore
 /// `onServiceTrip` (the client ends every widget connection and backs off). A tripped meter calls `onTrip` once, on the
 /// main thread, after the block.
 public final class MainTimeMeter {
-    public static let connectionLimit: CFTimeInterval = 0.040
-    public static let globalLimit: CFTimeInterval = 0.120
-    public static let slot: CFTimeInterval = 0.1
+    public static let connectionLimit: TimeInterval = 0.040
+    public static let globalLimit: TimeInterval = 0.120
+    public static let slot: TimeInterval = 0.1
     public static let slots = 20
-    public static let grace: CFTimeInterval = 2
-    public static let graceBudget: CFTimeInterval = 0.2
-    public static let offenderFloor: CFTimeInterval = 0.005
-    public static let graceMemory: CFTimeInterval = 600
-    public static let maxBlock: CFTimeInterval = 0.1
-    public static let blockOverhead: CFTimeInterval = 0.00002
-    public static let serviceWindow: CFTimeInterval = 10
+    public static let grace: TimeInterval = 2
+    public static let graceBudget: TimeInterval = 0.2
+    public static let offenderFloor: TimeInterval = 0.005
+    public static let graceMemory: TimeInterval = 600
+    public static let maxBlock: TimeInterval = 0.1
+    public static let blockOverhead: TimeInterval = 0.00002
+    public static let serviceWindow: TimeInterval = 10
     public static let serviceLimit: Double = 0.15
 
     /// Called on the main thread when all widgets together pass the service breaker.
     public static var onServiceTrip: (() -> Void)?
 
     private static var meters: [WeakMeter] = []
-    private static var keys: [String: (grace: CFTimeInterval, tripped: CFTimeInterval)] = [:]
-    private static var serviceSlots = [CFTimeInterval](repeating: 0, count: 100)
+    private static var keys: [String: (grace: TimeInterval, tripped: TimeInterval)] = [:]
+    private static var serviceSlots = [TimeInterval](repeating: 0, count: 100)
     private static var serviceSlotIndex = [Int](repeating: Int.min, count: 100)
 
     private final class WeakMeter {
@@ -47,11 +49,11 @@ public final class MainTimeMeter {
     public let key: String?
     public var onTrip: (() -> Void)?
     public private(set) var tripped = false
-    private var buckets = [CFTimeInterval](repeating: 0, count: MainTimeMeter.slots)
+    private var buckets = [TimeInterval](repeating: 0, count: MainTimeMeter.slots)
     private var bucketSlot = [Int](repeating: Int.min, count: MainTimeMeter.slots)
     private var registered = false
-    private var graceEnds: CFTimeInterval?
-    private var graceSpent: CFTimeInterval = 0
+    private var graceEnds: TimeInterval?
+    private var graceSpent: TimeInterval = 0
     private var blocks = 0
 
     public init(label: String, key: String? = nil) {
@@ -59,8 +61,16 @@ public final class MainTimeMeter {
         self.key = key
     }
 
-    public static func threadCPUTime() -> CFTimeInterval {
-        return CFTimeInterval(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)) / 1_000_000_000
+    public static func threadCPUTime() -> TimeInterval {
+        #if canImport(Darwin)
+        return TimeInterval(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)) / 1_000_000_000
+        #elseif os(Windows)
+        return CACurrentMediaTime()
+        #else
+        var time = timespec()
+        clock_gettime(CLOCK_THREAD_CPUTIME_ID, &time)
+        return TimeInterval(time.tv_sec) + TimeInterval(time.tv_nsec) / 1_000_000_000
+        #endif
     }
 
     /// Runs `body` on the main thread now and charges its main-thread CPU time to this widget.
@@ -70,12 +80,12 @@ public final class MainTimeMeter {
         record(MainTimeMeter.threadCPUTime() - started, now: CACurrentMediaTime())
     }
 
-    public func inGrace(now: CFTimeInterval) -> Bool {
+    public func inGrace(now: TimeInterval) -> Bool {
         guard let graceEnds = graceEnds else { return true }
         return now < graceEnds
     }
 
-    private func startGrace(now: CFTimeInterval, seconds: CFTimeInterval) {
+    private func startGrace(now: TimeInterval, seconds: TimeInterval) {
         let start = now - seconds
         if let key = key, let known = MainTimeMeter.keys[key], start - known.tripped < MainTimeMeter.graceMemory || start - known.grace < MainTimeMeter.graceMemory {
             graceEnds = start
@@ -90,7 +100,7 @@ public final class MainTimeMeter {
         }
     }
 
-    public func record(_ seconds: CFTimeInterval, now: CFTimeInterval) {
+    public func record(_ seconds: TimeInterval, now: TimeInterval) {
         if !registered {
             registered = true
             MainTimeMeter.meters.removeAll { $0.meter == nil }
@@ -123,10 +133,10 @@ public final class MainTimeMeter {
     }
 
     /// Main time charged in the last `seconds` (at most 2 s) and the number of slots with any.
-    public func usage(over seconds: CFTimeInterval, now: CFTimeInterval) -> (time: CFTimeInterval, slots: Int) {
+    public func usage(over seconds: TimeInterval, now: TimeInterval) -> (time: TimeInterval, slots: Int) {
         let current = Int((now / MainTimeMeter.slot).rounded(.down))
         let span = min(MainTimeMeter.slots, Int((seconds / MainTimeMeter.slot).rounded()))
-        var time: CFTimeInterval = 0
+        var time: TimeInterval = 0
         var used = 0
         for position in 0..<MainTimeMeter.slots where bucketSlot[position] > current - span && bucketSlot[position] <= current {
             time += buckets[position]
@@ -135,11 +145,11 @@ public final class MainTimeMeter {
         return (time, used)
     }
 
-    private func over(now: CFTimeInterval) -> Bool {
+    private func over(now: TimeInterval) -> Bool {
         return usage(over: 1, now: now).time > MainTimeMeter.connectionLimit && usage(over: 2, now: now).time > MainTimeMeter.connectionLimit * 2
     }
 
-    private func trip(now: CFTimeInterval) {
+    private func trip(now: TimeInterval) {
         guard !tripped else { return }
         tripped = true
         if let key = key {
@@ -160,18 +170,18 @@ public final class MainTimeMeter {
     }
 
     /// Widget main time across `serviceWindow`.
-    public static func serviceUsage(now: CFTimeInterval) -> CFTimeInterval {
+    public static func serviceUsage(now: TimeInterval) -> TimeInterval {
         let current = Int((now / slot).rounded(.down))
-        var total: CFTimeInterval = 0
+        var total: TimeInterval = 0
         for position in 0..<serviceSlots.count where serviceSlotIndex[position] > current - serviceSlots.count && serviceSlotIndex[position] <= current {
             total += serviceSlots[position]
         }
         return total
     }
 
-    private static var serviceTripped: CFTimeInterval = -.infinity
+    private static var serviceTripped: TimeInterval = -.infinity
 
-    private static func chargeService(_ seconds: CFTimeInterval, now: CFTimeInterval) {
+    private static func chargeService(_ seconds: TimeInterval, now: TimeInterval) {
         let index = Int((now / slot).rounded(.down))
         let position = ((index % serviceSlots.count) + serviceSlots.count) % serviceSlots.count
         if serviceSlotIndex[position] != index {
@@ -191,11 +201,11 @@ public final class MainTimeMeter {
         }
     }
 
-    private static func checkGlobal(now: CFTimeInterval) {
+    private static func checkGlobal(now: TimeInterval) {
         meters.removeAll { $0.meter == nil }
-        var one: CFTimeInterval = 0
-        var two: CFTimeInterval = 0
-        var heaviest: (meter: MainTimeMeter, time: CFTimeInterval)?
+        var one: TimeInterval = 0
+        var two: TimeInterval = 0
+        var heaviest: (meter: MainTimeMeter, time: TimeInterval)?
         var contributors = 0
         for weak in meters {
             guard let meter = weak.meter, !meter.tripped else { continue }

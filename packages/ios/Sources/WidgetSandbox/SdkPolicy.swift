@@ -279,7 +279,7 @@ public enum SdkPolicy {
     /// A JSON number that is an integer within `range`, as `Number.isInteger` and the range test take it: not a
     /// boolean, not a numeric string, not 1.5.
     static func integer(_ value: Any?, in range: ClosedRange<Int64>) -> Int64? {
-        guard let n = value as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID() else { return nil }
+        guard let n = value as? NSNumber, !n.isJSONBoolean else { return nil }
         let d = n.doubleValue
         guard d.isFinite, d.rounded() == d, d >= Double(range.lowerBound), d <= Double(range.upperBound) else { return nil }
         return n.int64Value
@@ -287,7 +287,7 @@ public enum SdkPolicy {
 
     /// A JSON boolean (not a number that bridges to one).
     static func boolean(_ value: Any?) -> Bool? {
-        guard let n = value as? NSNumber, CFGetTypeID(n) == CFBooleanGetTypeID() else { return nil }
+        guard let n = value as? NSNumber, n.isJSONBoolean else { return nil }
         return n.boolValue
     }
 
@@ -510,7 +510,7 @@ public enum SdkPolicy {
         }
         if let value = present("is_premium") {
             // A JSON (or Swift) boolean, not a number that bridges to one.
-            if let n = value as? NSNumber, CFGetTypeID(n) == CFBooleanGetTypeID() { out.isPremium = n.boolValue } else { rejected.append("is_premium") }
+            if let n = value as? NSNumber, n.isJSONBoolean { out.isPremium = n.boolValue } else { rejected.append("is_premium") }
         }
         return CheckedViewer(viewer: out, rejected: rejected)
     }

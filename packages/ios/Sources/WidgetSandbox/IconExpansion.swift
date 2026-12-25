@@ -328,12 +328,12 @@ final class IconExpansion {
         var last = 0
         regex.enumerateMatches(in: text, range: NSRange(location: 0, length: ns.length)) { match, _, stop in
             guard let match else { return }
-            if limitReported {
+            if self.limitReported {
                 stop.pointee = true
                 return
             }
             let icon = ns.substring(with: match.range(at: 2))
-            guard let standIn = standIn(icon) else { return }
+            guard let standIn = self.standIn(icon) else { return }
             out += ns.substring(with: NSRange(location: last, length: match.range(at: 2).location - last))
             out += standIn
             last = NSMaxRange(match.range(at: 2))

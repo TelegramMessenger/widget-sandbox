@@ -33,7 +33,9 @@ let package = Package(
         .target(
             name: "WidgetSandbox",
             dependencies: ["WidgetSandboxProtocol"],
-            path: "packages/ios/Sources/WidgetSandbox"
+            path: "packages/ios/Sources/WidgetSandbox",
+            // Relative dates on Linux and Windows are worded by the ICU that Foundation ships there.
+            linkerSettings: [.linkedLibrary("_FoundationICU", .when(platforms: [.linux, .windows, .android]))]
         ),
         .target(
             name: "WidgetSandboxResources",

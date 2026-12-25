@@ -88,7 +88,7 @@ public struct WidgetOp {
     }
 
     private static func number(_ value: Any?) -> Int? {
-        guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else {
+        guard let number = value as? NSNumber, !number.isJSONBoolean else {
             return nil
         }
         let double = number.doubleValue

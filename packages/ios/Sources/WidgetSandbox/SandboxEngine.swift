@@ -7,8 +7,23 @@
 // pass it through the validator before it reaches the renderer.
 
 import Foundation
+#if canImport(_FoundationICU)
+import _FoundationICU
+
+private enum RelativeDates {
+    #if compiler(>=6.4)
+    static let open = swift_ureldatefmt_open, close = swift_ureldatefmt_close
+    static let format = swift_ureldatefmt_format, formatNumeric = swift_ureldatefmt_formatNumeric
+    #else
+    static let open = ureldatefmt_open, close = ureldatefmt_close
+    static let format = ureldatefmt_format, formatNumeric = ureldatefmt_formatNumeric
+    #endif
+}
+#endif
 import WidgetSandboxProtocol
+#if canImport(QuartzCore)
 import QuartzCore
+#endif
 
 /// Mirrors `SandboxPolicy` in src/shared/protocol.ts. `strict` (the default everywhere): the link calls and copyText
 /// (`SdkPolicy.privilegedMethods`) need a user gesture, a request one unless the context allows background requests;
@@ -988,8 +1003,7 @@ public final class SandboxEngine {
             return .string(IntlBridge.format(requestJson: arg))
         case "random":
             let n = min(max(Int(arg) ?? 0, 0), 65536)
-            var bytes = [UInt8](repeating: 0, count: n)
-            _ = bytes.withUnsafeMutableBytes { SecRandomCopyBytes(kSecRandomDefault, n, $0.baseAddress!) }
+            let bytes = PlatformRandom.bytes(n)
             return .string("[" + bytes.map(String.init).joined(separator: ",") + "]")
         case "stat":
             if let s = Self.parse(arg) as? [String: Any] {
@@ -2100,9 +2114,13 @@ enum IntlBridge {
                 let narrow = style == "narrow" || type == "unit"
                 return items.formatted(.list(type: type == "disjunction" ? .or : .and, width: narrow ? .narrow : style == "short" ? .short : .standard).locale(locale))
             }
+            #if canImport(Darwin)
             let f = ListFormatter()
             f.locale = locale
             return f.string(from: items) ?? items.joined(separator: ", ")
+            #else
+            return items.joined(separator: ", ")
+            #endif
         case "compare":
             let a = req["a"] as? String ?? "", b = req["b"] as? String ?? ""
             var options: String.CompareOptions = []
@@ -2123,6 +2141,7 @@ enum IntlBridge {
         }
     }
 
+    #if canImport(Darwin)
     @available(macOS 10.15, iOS 13.0, *)
     private static func relative(_ value: Double, unit rawUnit: String, locale: Locale, options: [String: Any]) -> String {
         if rawUnit == "quarter" || rawUnit == "quarters" {
@@ -2177,6 +2196,27 @@ enum IntlBridge {
         let amount = style == "narrow" ? count + "q" : count + " " + (style == "short" ? (one ? "qtr." : "qtrs.") : (one ? "quarter" : "quarters"))
         return value < 0 || (value == 0 && value.sign == .minus) ? amount + " ago" : "in " + amount
     }
+    #else
+    /// Foundation has no relative dates here, so ICU words them itself, quarters included.
+    private static func relative(_ value: Double, unit rawUnit: String, locale: Locale, options: [String: Any]) -> String {
+        let units: [String: URelativeDateTimeUnit] = [
+            "second": UDAT_REL_UNIT_SECOND, "minute": UDAT_REL_UNIT_MINUTE, "hour": UDAT_REL_UNIT_HOUR, "day": UDAT_REL_UNIT_DAY,
+            "week": UDAT_REL_UNIT_WEEK, "month": UDAT_REL_UNIT_MONTH, "quarter": UDAT_REL_UNIT_QUARTER, "year": UDAT_REL_UNIT_YEAR,
+        ]
+        let styles: [String: UDateRelativeDateTimeFormatterStyle] = ["short": UDAT_STYLE_SHORT, "narrow": UDAT_STYLE_NARROW]
+        let unit = units[rawUnit.hasSuffix("s") ? String(rawUnit.dropLast()) : rawUnit] ?? UDAT_REL_UNIT_SECOND
+        let style = (options["style"] as? String).flatMap { styles[$0] } ?? UDAT_STYLE_LONG
+        var status = U_ZERO_ERROR
+        let formatter = RelativeDates.open(locale.identifier, nil, style, UDISPCTX_CAPITALIZATION_NONE, &status)
+        defer { RelativeDates.close(formatter) }
+        var text = [UInt16](repeating: 0, count: 256)
+        let length = options["numeric"] as? String == "auto"
+            ? RelativeDates.format(formatter, value, unit, &text, Int32(text.count), &status)
+            : RelativeDates.formatNumeric(formatter, value, unit, &text, Int32(text.count), &status)
+        guard status.rawValue <= U_ZERO_ERROR.rawValue, length > 0, Int(length) <= text.count else { return "" }
+        return String(decoding: text.prefix(Int(length)), as: UTF16.self)
+    }
+    #endif
 
     /// ECMA-402's signDisplay on a formatter: "always" signs everything, "exceptZero" what does not round to zero,
     /// "negative" puts a minus only on negatives that do not round to zero, "never" shows none ("auto" is the default).

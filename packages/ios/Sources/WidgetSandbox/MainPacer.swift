@@ -1,5 +1,7 @@
 import Foundation
+#if canImport(QuartzCore)
 import QuartzCore
+#endif
 
 /// Main-thread delivery for hosts that validate off the main thread: blocks run
 /// in the order they were queued, at most `budget` seconds of them per main run
@@ -8,7 +10,7 @@ import QuartzCore
 final class MainPacer {
     static let shared = MainPacer()
 
-    var budget: CFTimeInterval = 0.004
+    var budget: TimeInterval = 0.004
     private let lock = NSLock()
     private var queue: [() -> Void] = []
     private var head = 0

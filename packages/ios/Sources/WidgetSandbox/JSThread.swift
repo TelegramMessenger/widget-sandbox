@@ -11,6 +11,7 @@
 
 import Foundation
 
+#if canImport(Darwin)
 public final class JSThread {
     /// Real stack of the thread; `QuickJSContext.maxStackBytes` must stay below it.
     public static let stackSize = 8 << 20
@@ -162,3 +163,4 @@ public final class JSThread {
         }
     }
 }
+#endif

@@ -262,7 +262,9 @@ public final class SandboxLoopbackChannel: SandboxRemoteChannel {
 
 /// Wire forms for transports that cross a process boundary. Decoders take untrusted bytes: every count is capped
 /// and a malformed value is nil, never a crash.
+#if canImport(ObjectiveC)
 @objc(WidgetSandboxConfigWire)
+#endif
 public final class SandboxConfigWire: NSObject, NSSecureCoding {
     public static var supportsSecureCoding: Bool { true }
 

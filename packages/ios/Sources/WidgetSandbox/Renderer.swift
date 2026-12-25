@@ -85,6 +85,7 @@ public enum WidgetPaintLimit: String, CaseIterable {
 /// Builds a renderer for one widget: the shared resources, the chat theme and the width in CSS px (= points).
 public typealias RendererFactory = (_ resources: SandboxResources, _ theme: String, _ width: CGFloat) -> Renderer
 
+#if canImport(WebKit)
 extension RendererWebView: Renderer {
     public var view: PlatformView { webView }
 
@@ -92,6 +93,7 @@ extension RendererWebView: Renderer {
         webView.evaluateJavaScript(script) { value, _ in completion(value.map { "\($0)" }) }
     }
 }
+#endif
 
 /// A renderer whose deferred work (re-renders, timers) runs where its host runs: on a background queue while the host is prepared off-screen, on the main thread once adopted.
 public protocol ScheduledRenderer: AnyObject {

@@ -10,7 +10,9 @@
 // is `__twValidator.create()` again in the same context.
 
 import Foundation
+#if canImport(QuartzCore)
 import QuartzCore
+#endif
 
 public final class EnginePool {
     public static let shared = EnginePool()
@@ -184,16 +186,23 @@ public enum WidgetWarmup {
     public static func prewarm(renderers: Int, engines: Int, validators: Int, width: CGFloat = 360, parkingView: PlatformView? = nil) {
         _ = SandboxResources.shared
         if WidgetValidators.factory == nil { _ = TrustedValidator.sharedThreadForNextValidator() }
+        #if canImport(WebKit)
         if renderers > 0 { RendererEnvironment.shared.prewarm() }
         RendererPool.shared.width = width
         if let parkingView { RendererPool.shared.parkingView = parkingView }
         RendererPool.shared.prewarm(renderers)
+        #endif
         EnginePool.shared.prewarm(engines)
         ValidatorPool.shared.prewarm(validators)
     }
 
     /// One line for a diagnostics panel.
     public static var status: String {
-        "pools: renderers \(RendererPool.shared.count)/\(RendererPool.shared.targetSize) (hits \(RendererPool.shared.hits)/\(RendererPool.shared.taken)), engines \(EnginePool.shared.count)/\(EnginePool.shared.targetSize) (hits \(EnginePool.shared.hits)/\(EnginePool.shared.taken)), validators \(ValidatorPool.shared.count)/\(ValidatorPool.shared.targetSize) (hits \(ValidatorPool.shared.hits)/\(ValidatorPool.shared.taken), recycled \(ValidatorPool.shared.recycled)), rule list \(RendererEnvironment.shared.ruleListSource)"
+        let engines = "engines \(EnginePool.shared.count)/\(EnginePool.shared.targetSize) (hits \(EnginePool.shared.hits)/\(EnginePool.shared.taken)), validators \(ValidatorPool.shared.count)/\(ValidatorPool.shared.targetSize) (hits \(ValidatorPool.shared.hits)/\(ValidatorPool.shared.taken), recycled \(ValidatorPool.shared.recycled))"
+        #if canImport(WebKit)
+        return "pools: renderers \(RendererPool.shared.count)/\(RendererPool.shared.targetSize) (hits \(RendererPool.shared.hits)/\(RendererPool.shared.taken)), \(engines), rule list \(RendererEnvironment.shared.ruleListSource)"
+        #else
+        return "pools: \(engines)"
+        #endif
     }
 }

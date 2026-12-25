@@ -1,5 +1,7 @@
 import Foundation
+#if canImport(QuartzCore)
 import QuartzCore
+#endif
 
 public final class WidgetNativeWatchdog {
     public static let shared = WidgetNativeWatchdog()

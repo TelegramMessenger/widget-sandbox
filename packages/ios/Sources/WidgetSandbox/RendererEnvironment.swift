@@ -10,6 +10,7 @@
 // `RendererPool` keeps renderer documents loaded ahead of time so a bubble
 // that scrolls in gets a web view whose page already announced `ready`.
 
+#if canImport(WebKit)
 import Foundation
 import QuartzCore
 import WebKit
@@ -161,7 +162,7 @@ public final class RendererPool {
     public var resettingCount: Int { resetting.count }
     private var observer: CFRunLoopObserver?
     private var pressureSource: DispatchSourceMemoryPressure?
-    private var pressureUntil: CFTimeInterval = 0
+    private var pressureUntil: TimeInterval = 0
 
     public var count: Int { idle.count }
 
@@ -253,3 +254,4 @@ public final class RendererPool {
         renderers.forEach { $0.destroy() }
     }
 }
+#endif

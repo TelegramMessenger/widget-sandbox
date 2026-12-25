@@ -1,5 +1,7 @@
 import Foundation
+#if canImport(QuartzCore)
 import QuartzCore
+#endif
 import WidgetSandboxProtocol
 
 final class RemoteCallbackBudget {

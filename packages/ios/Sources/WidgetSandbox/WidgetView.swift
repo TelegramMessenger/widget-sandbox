@@ -1,6 +1,7 @@
 // SwiftUI wrapper: a chat-bubble-sized widget whose height follows the content.
 // One struct per UI framework; the model below is shared.
 
+#if canImport(SwiftUI)
 import SwiftUI
 
 #if canImport(UIKit)
@@ -58,3 +59,4 @@ public final class WidgetModel: ObservableObject {
     public func setTheme(_ theme: String) { setTheme(WidgetTheme(colorScheme: theme)) }
     deinit { host.destroy() }
 }
+#endif

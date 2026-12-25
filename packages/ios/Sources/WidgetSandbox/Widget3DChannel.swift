@@ -1,5 +1,7 @@
 import Foundation
+#if canImport(QuartzCore)
 import QuartzCore
+#endif
 import WidgetSandboxProtocol
 
 public struct Widget3DBytes {
@@ -56,8 +58,8 @@ public enum Widget3DArgument {
 public protocol Widget3DSurface: AnyObject {
     var onDiag: ((String, String) -> Void)? { get set }
     func call(_ op: String, _ args: [Widget3DArgument]) -> HostReturn
-    func makeLayer() -> CALayer
-    func layout(_ layer: CALayer, size: CGSize, scale: CGFloat)
+    func makeLayer() -> WidgetSurfaceLayer
+    func layout(_ layer: WidgetSurfaceLayer, size: CGSize, scale: CGFloat)
     func setPaused(_ paused: Bool)
     func stop(_ reason: String)
 }
@@ -81,7 +83,7 @@ public final class Widget3DChannel: WidgetSideChannel {
     private let backend: Widget3DBackend
     private let lock = NSLock()
     private var surfaces: [Int: Widget3DSurface] = [:]
-    private var layers: [Int: CALayer] = [:]
+    private var layers: [Int: WidgetSurfaceLayer] = [:]
     private var visible = true
     private var destroyed = false
     private weak var renderer: SurfaceHostingRenderer?
@@ -225,7 +227,7 @@ public final class Widget3DChannel: WidgetSideChannel {
         return id
     }
 
-    private func layer(token: String) -> CALayer? {
+    private func layer(token: String) -> WidgetSurfaceLayer? {
         guard let id = Self.token(token), let surface = surface(id) else {
             return nil
         }
@@ -293,7 +295,9 @@ public final class Widget3DChannel: WidgetSideChannel {
                 renderer.surfaceLayer = nil
                 renderer.surfaceLayout = nil
             }
+            #if canImport(QuartzCore)
             removed.forEach { $0.removeFromSuperlayer() }
+            #endif
         }
         if let scheduled = renderer as? ScheduledRenderer {
             if scheduled.isOnExecutor() { detach() } else { scheduled.schedule(detach) }

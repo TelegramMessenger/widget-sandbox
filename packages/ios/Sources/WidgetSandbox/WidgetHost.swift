@@ -257,13 +257,19 @@ public final class WidgetHost: SandboxEngineDelegate {
             prewarmed.append("shell")
         } else if let factory = rendererFactory {
             renderer = factory(resources, theme, width)
-        } else if options.pools, let pooled = RendererPool.shared.take() {
-            pooled.setTheme(theme)
-            renderer = pooled
-            rendererLoaded = true
-            prewarmed.append("renderer")
         } else {
-            renderer = RendererWebView(rendererBundle: resources.rendererBundle, theme: theme, environment: options.sharedWebKit ? .shared : nil)
+            #if canImport(WebKit)
+            if options.pools, let pooled = RendererPool.shared.take() {
+                pooled.setTheme(theme)
+                renderer = pooled
+                rendererLoaded = true
+                prewarmed.append("renderer")
+            } else {
+                renderer = RendererWebView(rendererBundle: resources.rendererBundle, theme: theme, environment: options.sharedWebKit ? .shared : nil)
+            }
+            #else
+            throw WidgetHostError.noRenderer
+            #endif
         }
         typedOps = renderer.acceptsTypedOps
         let container = shell?.container ?? WidgetShellPool.makeContainer(renderer, width: width)
@@ -552,11 +558,15 @@ public final class WidgetHost: SandboxEngineDelegate {
         renderer.onMessage = nil
         (renderer as? ParsedMessageRenderer)?.onParsedMessage = nil
         renderer.onDiag = nil
+        #if canImport(WebKit)
         if options.pools, options.recyclesRenderers, let web = renderer as? RendererWebView {
             RendererPool.shared.recycle(web)
         } else {
             renderer.destroy()
         }
+        #else
+        renderer.destroy()
+        #endif
         resolveQuery(json: "{\"error\":\"dead\"}", binary: nil)
         validatorLock.lock()
         validatorReleased = true
@@ -1121,7 +1131,7 @@ public final class WidgetHost: SandboxEngineDelegate {
 
     public static let maxDiagKinds = 64
     public static let maxDiagsPerSecond = 100
-    private var diagWindowStart: CFTimeInterval = 0
+    private var diagWindowStart: TimeInterval = 0
     private var diagsInWindow = 0
 
     private func diag(_ kind: String, _ detail: String) {
@@ -1187,7 +1197,7 @@ public final class WidgetHost: SandboxEngineDelegate {
     /// A JSON `true` (not a number that bridges to one).
     static func isTrue(_ value: Any?) -> Bool {
         guard let n = value as? NSNumber else { return false }
-        return CFGetTypeID(n) == CFBooleanGetTypeID() && n.boolValue
+        return n.isJSONBoolean && n.boolValue
     }
 
     /// Pointer presses only: widgets get no keyboard (docs/decisions.md, "Profile v1"), so no key is a gesture.
@@ -1297,7 +1307,17 @@ final class WidgetContainerView: NSView {
         if let occlusionObserver { NotificationCenter.default.removeObserver(occlusionObserver) }
     }
 }
+#else
+final class WidgetContainerView: PlatformView {
+    var onWindowChange: ((Bool) -> Void)?
+    override func onScreenChanged() { onWindowChange?(isOnScreen) }
+}
 #endif
+
+public enum WidgetHostError: Error {
+    /// There is no web view here, so the client has to pass a `rendererFactory`.
+    case noRenderer
+}
 
 private final class PendingQuery {
     let semaphore = DispatchSemaphore(value: 0)

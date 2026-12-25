@@ -1,5 +1,7 @@
 import Foundation
+#if canImport(QuartzCore)
 import QuartzCore
+#endif
 
 public final class WidgetExecutor {
     private let lock = NSLock()
@@ -38,10 +40,7 @@ public final class WidgetExecutor {
 
     private static func wrapped(_ block: @escaping () -> Void) -> () -> Void {
         return {
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            block()
-            CATransaction.commit()
+            PlatformLayers.transaction(animated: false, block)
         }
     }
 

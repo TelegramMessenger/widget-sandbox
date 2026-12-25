@@ -11,8 +11,8 @@
 // shared, only the view-level knobs (background, colour scheme, scrolling,
 // context menu, file panels) differ per platform.
 
+#if canImport(WebKit)
 import Foundation
-import Security
 import WebKit
 #if canImport(UIKit)
 import UIKit
@@ -316,9 +316,7 @@ public final class RendererWebView: NSObject, WKNavigationDelegate, WKUIDelegate
     }
 
     static func makeNonce() -> String {
-        var bytes = [UInt8](repeating: 0, count: 18)
-        _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
-        return Data(bytes).base64EncodedString().replacingOccurrences(of: "[+/=]", with: "x", options: .regularExpression)
+        return Data(PlatformRandom.bytes(18)).base64EncodedString().replacingOccurrences(of: "[+/=]", with: "x", options: .regularExpression)
     }
 
     /// Removes network-capable APIs from the renderer window. Our renderer code uses none of them.
@@ -441,4 +439,5 @@ final class RendererWKWebView: WKWebView {
         menu.removeAllItems()
     }
 }
+#endif
 #endif

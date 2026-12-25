@@ -1,18 +1,19 @@
 import Foundation
-import CoreGraphics
+#if canImport(QuartzCore)
 import QuartzCore
+#endif
 
 public final class WidgetPrepared {
     public let host: WidgetHost
     public let width: CGFloat
     public let theme: WidgetTheme
-    public let startedAt: CFTimeInterval
+    public let startedAt: TimeInterval
     private let lock = NSLock()
     private let done = DispatchSemaphore(value: 0)
     private var signaled = false
     private var _height: CGFloat = 0
     private var _ready = false
-    private var _readyAt: CFTimeInterval?
+    private var _readyAt: TimeInterval?
     private var _adopted = false
 
     init(host: WidgetHost, width: CGFloat, theme: WidgetTheme) {
@@ -34,7 +35,7 @@ public final class WidgetPrepared {
         return _ready
     }
 
-    public var readyLatency: CFTimeInterval? {
+    public var readyLatency: TimeInterval? {
         lock.lock()
         defer { lock.unlock() }
         return _readyAt.map { $0 - startedAt }
@@ -170,9 +171,7 @@ public enum WidgetPreparer {
         options.visible = false
         var made: WidgetHost?
         queue.sync {
-            CATransaction.begin()
-            defer { CATransaction.commit() }
-            made = try? WidgetHost(html: html, theme: theme, width: width, options: options, executor: executor, shell: shell)
+            made = PlatformLayers.transaction { try? WidgetHost(html: html, theme: theme, width: width, options: options, executor: executor, shell: shell) }
         }
         guard let host = made else {
             return nil

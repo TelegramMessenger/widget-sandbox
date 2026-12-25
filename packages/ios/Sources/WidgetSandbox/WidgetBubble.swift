@@ -1,5 +1,4 @@
 import Foundation
-import CoreGraphics
 
 public final class WidgetBubble {
     public let slot = WidgetFeedSlot()
